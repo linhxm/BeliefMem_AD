@@ -1,0 +1,136 @@
+data: train 700 logs / 41940 tracks, val 150 logs / 8235 tracks (12s)
+data: train 700 logs / 41940 tracks, val 150 logs / 8235 tracks (12s)
+    [KF-T s0] epoch 1/1 loss 0.2015 (515s)
+KF-T s0: train 521s, eval 49s | ADE_hid=0.625 hit2_hid=0.966 NLL_hid=1.369 cov90_hid=0.790 NLL_det=-0.334 AUROC=0.843 Brier=0.170 ECE=0.169 ghost@R90=1.000 FDR@0.5=0.388 recall@0.5=0.868 recall_near@0.5=0.832 ADE_long=1.329 hit2_long=0.819 NLL_long=2.801 cov90_long=0.853 AUROC_long=0.500 Brier_long=0.043 ECE_long=0.042 share_long_hid=0.108
+    [KF-Decay s0] epoch 1/1 loss -0.0543 (475s)
+KF-Decay s0: train 475s, eval 49s | ADE_hid=0.625 hit2_hid=0.966 NLL_hid=1.369 cov90_hid=0.790 NLL_det=-0.334 AUROC=0.924 Brier=0.094 ECE=0.032 ghost@R90=0.205 FDR@0.5=0.287 recall@0.5=0.775 recall_near@0.5=0.752 ADE_long=1.329 hit2_long=0.819 NLL_long=2.801 cov90_long=0.853 AUROC_long=0.829 Brier_long=0.038 ECE_long=0.014 share_long_hid=0.108
+    [BGM s0] epoch 1/2 loss -0.3600 (1098s)
+    [BF-Const s0] epoch 1/1 loss -0.0580 (485s)
+BF-Const s0: train 485s, eval 50s | ADE_hid=0.625 hit2_hid=0.966 NLL_hid=1.369 cov90_hid=0.790 NLL_det=-0.334 AUROC=0.924 Brier=0.095 ECE=0.037 ghost@R90=0.213 FDR@0.5=0.281 recall@0.5=0.763 recall_near@0.5=0.736 ADE_long=1.329 hit2_long=0.819 NLL_long=2.801 cov90_long=0.853 AUROC_long=0.829 Brier_long=0.038 ECE_long=0.018 share_long_hid=0.108
+    [BGM s0] epoch 2/2 loss -0.4424 (2103s)
+    [BF-Vis s0] epoch 1/1 loss -0.0373 (537s)
+BGM s0: train 2105s, eval 90s | ADE_hid=0.557 hit2_hid=0.972 NLL_hid=0.917 cov90_hid=0.873 NLL_det=-0.681 AUROC=0.979 Brier=0.049 ECE=0.009 ghost@R90=0.058 FDR@0.5=0.152 recall@0.5=0.886 recall_near@0.5=0.901 ADE_long=1.146 hit2_long=0.855 NLL_long=2.257 cov90_long=0.913 AUROC_long=0.968 Brier_long=0.025 ECE_long=0.003 share_long_hid=0.108
+BF-Vis s0: train 537s, eval 62s | ADE_hid=0.625 hit2_hid=0.966 NLL_hid=1.369 cov90_hid=0.790 NLL_det=-0.334 AUROC=0.921 Brier=0.093 ECE=0.012 ghost@R90=0.210 FDR@0.5=0.243 recall@0.5=0.703 recall_near@0.5=0.676 ADE_long=1.329 hit2_long=0.819 NLL_long=2.801 cov90_long=0.853 AUROC_long=0.799 Brier_long=0.038 ECE_long=0.007 share_long_hid=0.108
+    [GRU s0] epoch 1/6 loss 1.5206 (104s)
+    [GRU s0] epoch 2/6 loss 1.3854 (206s)
+    [GRU s0] epoch 3/6 loss 1.3650 (309s)
+    [GRU s0] epoch 4/6 loss 1.3513 (417s)
+    [GRU s0] epoch 5/6 loss 1.3386 (522s)
+    [GRU s0] epoch 6/6 loss 1.3322 (630s)
+GRU s0: train 630s, eval 5s | ADE_hid=1.078 hit2_hid=0.910 NLL_hid=2.332 cov90_hid=0.910 NLL_det=1.184 AUROC=0.980 Brier=0.047 ECE=0.004 ghost@R90=0.053 FDR@0.5=0.151 recall@0.5=0.899 recall_near@0.5=0.906 ADE_long=1.861 hit2_long=0.678 NLL_long=3.392 cov90_long=0.883 AUROC_long=0.974 Brier_long=0.022 ECE_long=0.003 share_long_hid=0.108
+    [Transformer s0] epoch 1/6 loss 1.8028 (61s)
+    [Transformer s0] epoch 2/6 loss 1.4154 (127s)
+    [Transformer s0] epoch 3/6 loss 1.3862 (188s)
+    [Transformer s0] epoch 4/6 loss 1.3667 (251s)
+    [BGM-noNeg s0] epoch 1/2 loss -0.3660 (936s)
+    [Transformer s0] epoch 5/6 loss 1.3506 (312s)
+    [Transformer s0] epoch 6/6 loss 1.3408 (373s)
+Transformer s0: train 373s, eval 8s | ADE_hid=1.069 hit2_hid=0.913 NLL_hid=2.349 cov90_hid=0.904 NLL_det=1.194 AUROC=0.980 Brier=0.047 ECE=0.004 ghost@R90=0.052 FDR@0.5=0.151 recall@0.5=0.903 recall_near@0.5=0.916 ADE_long=1.837 hit2_long=0.674 NLL_long=3.400 cov90_long=0.883 AUROC_long=0.974 Brier_long=0.022 ECE_long=0.002 share_long_hid=0.108
+    [Mamba s0] epoch 1/3 loss 1.6098 (788s)
+    [BGM-noNeg s0] epoch 2/2 loss -0.4502 (2165s)
+BGM-noNeg s0: train 2165s, eval 113s | ADE_hid=0.563 hit2_hid=0.971 NLL_hid=0.918 cov90_hid=0.882 NLL_det=-0.684 AUROC=0.978 Brier=0.050 ECE=0.010 ghost@R90=0.058 FDR@0.5=0.151 recall@0.5=0.883 recall_near@0.5=0.898 ADE_long=1.156 hit2_long=0.856 NLL_long=2.272 cov90_long=0.922 AUROC_long=0.965 Brier_long=0.025 ECE_long=0.004 share_long_hid=0.108
+    [Mamba s0] epoch 2/3 loss 1.3910 (1471s)
+    [Mamba s0] epoch 3/3 loss 1.3488 (2226s)
+Mamba s0: train 2226s, eval 25s | ADE_hid=1.073 hit2_hid=0.914 NLL_hid=2.357 cov90_hid=0.909 NLL_det=1.186 AUROC=0.975 Brier=0.054 ECE=0.008 ghost@R90=0.068 FDR@0.5=0.178 recall@0.5=0.893 recall_near@0.5=0.906 ADE_long=1.833 hit2_long=0.688 NLL_long=3.418 cov90_long=0.859 AUROC_long=0.959 Brier_long=0.028 ECE_long=0.003 share_long_hid=0.108
+    [BGM-meanPD s0] epoch 1/2 loss -0.3661 (1065s)
+    [GRU-pure s0] epoch 1/6 loss 1.5719 (131s)
+    [GRU-pure s0] epoch 2/6 loss 1.4077 (260s)
+    [GRU-pure s0] epoch 3/6 loss 1.3675 (377s)
+    [GRU-pure s0] epoch 4/6 loss 1.3558 (481s)
+    [GRU-pure s0] epoch 5/6 loss 1.3479 (582s)
+    [GRU-pure s0] epoch 6/6 loss 1.3442 (688s)
+GRU-pure s0: train 688s, eval 6s | ADE_hid=1.252 hit2_hid=0.894 NLL_hid=2.422 cov90_hid=0.911 NLL_det=1.187 AUROC=0.980 Brier=0.047 ECE=0.004 ghost@R90=0.054 FDR@0.5=0.151 recall@0.5=0.897 recall_near@0.5=0.906 ADE_long=2.649 hit2_long=0.712 NLL_long=3.539 cov90_long=0.866 AUROC_long=0.972 Brier_long=0.023 ECE_long=0.002 share_long_hid=0.108
+    [Transformer-pure s0] epoch 1/6 loss 1.8575 (60s)
+    [Transformer-pure s0] epoch 2/6 loss 1.4229 (121s)
+    [Transformer-pure s0] epoch 3/6 loss 1.3872 (185s)
+    [BGM-meanPD s0] epoch 2/2 loss -0.4501 (1948s)
+    [Transformer-pure s0] epoch 4/6 loss 1.3656 (246s)
+    [Transformer-pure s0] epoch 5/6 loss 1.3497 (307s)
+BGM-meanPD s0: train 1948s, eval 89s | ADE_hid=0.563 hit2_hid=0.971 NLL_hid=0.918 cov90_hid=0.882 NLL_det=-0.684 AUROC=0.978 Brier=0.050 ECE=0.010 ghost@R90=0.058 FDR@0.5=0.151 recall@0.5=0.883 recall_near@0.5=0.898 ADE_long=1.156 hit2_long=0.856 NLL_long=2.272 cov90_long=0.922 AUROC_long=0.965 Brier_long=0.025 ECE_long=0.004 share_long_hid=0.108
+    [Transformer-pure s0] epoch 6/6 loss 1.3408 (371s)
+Transformer-pure s0: train 371s, eval 9s | ADE_hid=1.106 hit2_hid=0.920 NLL_hid=2.339 cov90_hid=0.901 NLL_det=1.195 AUROC=0.979 Brier=0.048 ECE=0.004 ghost@R90=0.055 FDR@0.5=0.156 recall@0.5=0.901 recall_near@0.5=0.907 ADE_long=2.128 hit2_long=0.749 NLL_long=3.271 cov90_long=0.856 AUROC_long=0.972 Brier_long=0.023 ECE_long=0.002 share_long_hid=0.108
+    [Mamba-pure s0] epoch 1/3 loss 1.6542 (724s)
+    [BGM-noVisPD s0] epoch 1/2 loss -0.3648 (1179s)
+    [Mamba-pure s0] epoch 2/3 loss 1.4043 (1477s)
+    [Mamba-pure s0] epoch 3/3 loss 1.3549 (2280s)
+Mamba-pure s0: train 2280s, eval 22s | ADE_hid=1.206 hit2_hid=0.905 NLL_hid=2.440 cov90_hid=0.908 NLL_det=1.187 AUROC=0.977 Brier=0.052 ECE=0.011 ghost@R90=0.063 FDR@0.5=0.173 recall@0.5=0.898 recall_near@0.5=0.903 ADE_long=2.653 hit2_long=0.710 NLL_long=3.889 cov90_long=0.844 AUROC_long=0.962 Brier_long=0.027 ECE_long=0.007 share_long_hid=0.108
+    [BGM-noVisPD s0] epoch 2/2 loss -0.4519 (2423s)
+BGM-noVisPD s0: train 2423s, eval 90s | ADE_hid=0.562 hit2_hid=0.971 NLL_hid=0.913 cov90_hid=0.882 NLL_det=-0.686 AUROC=0.978 Brier=0.050 ECE=0.010 ghost@R90=0.059 FDR@0.5=0.152 recall@0.5=0.881 recall_near@0.5=0.899 ADE_long=1.153 hit2_long=0.856 NLL_long=2.266 cov90_long=0.923 AUROC_long=0.964 Brier_long=0.026 ECE_long=0.004 share_long_hid=0.108
+    [BGM-Decay s0] epoch 1/2 loss -0.2037 (709s)
+    [BGM-noCtx s0] epoch 1/2 loss -0.3598 (920s)
+    [BGM-Decay s0] epoch 2/2 loss -0.3555 (1403s)
+BGM-Decay s0: train 1403s, eval 68s | ADE_hid=0.561 hit2_hid=0.971 NLL_hid=0.903 cov90_hid=0.882 NLL_det=-0.699 AUROC=0.922 Brier=0.157 ECE=0.177 ghost@R90=0.214 FDR@0.5=0.479 recall@0.5=0.939 recall_near@0.5=0.921 ADE_long=1.148 hit2_long=0.855 NLL_long=2.239 cov90_long=0.923 AUROC_long=0.818 Brier_long=0.072 ECE_long=0.109 share_long_hid=0.108
+done (no aggregation)
+    [BGM-noCtx s0] epoch 2/2 loss -0.4552 (1782s)
+BGM-noCtx s0: train 1782s, eval 63s | ADE_hid=0.568 hit2_hid=0.972 NLL_hid=0.914 cov90_hid=0.885 NLL_det=-0.671 AUROC=0.973 Brier=0.056 ECE=0.006 ghost@R90=0.070 FDR@0.5=0.179 recall@0.5=0.886 recall_near@0.5=0.923 ADE_long=1.214 hit2_long=0.851 NLL_long=2.297 cov90_long=0.919 AUROC_long=0.954 Brier_long=0.030 ECE_long=0.005 share_long_hid=0.108
+done (no aggregation)
+data: train 700 logs / 41940 tracks, val 150 logs / 8235 tracks (22s)
+data: train 700 logs / 41940 tracks, val 150 logs / 8235 tracks (22s)
+    [Mamba s1] epoch 1/3 loss 1.5958 (860s)
+    [BGM s1] epoch 1/2 loss -0.3618 (1694s)
+    [Mamba s1] epoch 2/3 loss 1.3873 (1711s)
+    [Mamba s1] epoch 3/3 loss 1.3456 (2563s)
+Mamba s1: train 2565s, eval 23s | ADE_hid=1.074 hit2_hid=0.913 NLL_hid=2.355 cov90_hid=0.905 NLL_det=1.185 AUROC=0.976 Brier=0.052 ECE=0.003 ghost@R90=0.064 FDR@0.5=0.163 recall@0.5=0.884 recall_near@0.5=0.898 ADE_long=1.846 hit2_long=0.674 NLL_long=3.429 cov90_long=0.860 AUROC_long=0.963 Brier_long=0.026 ECE_long=0.001 share_long_hid=0.108
+    [BGM s1] epoch 2/2 loss -0.4556 (3391s)
+    [Mamba s2] epoch 1/3 loss 1.6141 (887s)
+BGM s1: train 3394s, eval 150s | ADE_hid=0.558 hit2_hid=0.972 NLL_hid=0.917 cov90_hid=0.875 NLL_det=-0.684 AUROC=0.978 Brier=0.050 ECE=0.009 ghost@R90=0.059 FDR@0.5=0.156 recall@0.5=0.888 recall_near@0.5=0.903 ADE_long=1.149 hit2_long=0.856 NLL_long=2.260 cov90_long=0.918 AUROC_long=0.968 Brier_long=0.025 ECE_long=0.003 share_long_hid=0.108
+    [Mamba s2] epoch 2/3 loss 1.3903 (1759s)
+    [Mamba s2] epoch 3/3 loss 1.3493 (2458s)
+Mamba s2: train 2458s, eval 20s | ADE_hid=1.075 hit2_hid=0.911 NLL_hid=2.364 cov90_hid=0.908 NLL_det=1.187 AUROC=0.976 Brier=0.053 ECE=0.003 ghost@R90=0.067 FDR@0.5=0.166 recall@0.5=0.877 recall_near@0.5=0.875 ADE_long=1.846 hit2_long=0.675 NLL_long=3.466 cov90_long=0.857 AUROC_long=0.959 Brier_long=0.027 ECE_long=0.002 share_long_hid=0.108
+    [BGM s2] epoch 1/2 loss -0.3593 (1535s)
+    [GRU s1] epoch 1/6 loss 1.5157 (106s)
+    [GRU s1] epoch 2/6 loss 1.3837 (207s)
+    [GRU s1] epoch 3/6 loss 1.3651 (307s)
+    [GRU s1] epoch 4/6 loss 1.3501 (408s)
+    [GRU s1] epoch 5/6 loss 1.3381 (508s)
+    [GRU s1] epoch 6/6 loss 1.3322 (609s)
+GRU s1: train 609s, eval 5s | ADE_hid=1.072 hit2_hid=0.911 NLL_hid=2.326 cov90_hid=0.908 NLL_det=1.185 AUROC=0.980 Brier=0.047 ECE=0.004 ghost@R90=0.053 FDR@0.5=0.151 recall@0.5=0.899 recall_near@0.5=0.906 ADE_long=1.840 hit2_long=0.668 NLL_long=3.400 cov90_long=0.876 AUROC_long=0.973 Brier_long=0.022 ECE_long=0.003 share_long_hid=0.108
+    [GRU s2] epoch 1/6 loss 1.5054 (100s)
+    [GRU s2] epoch 2/6 loss 1.3783 (201s)
+    [GRU s2] epoch 3/6 loss 1.3617 (301s)
+    [GRU s2] epoch 4/6 loss 1.3473 (400s)
+    [BGM s2] epoch 2/2 loss -0.4520 (2579s)
+data: train 700 logs / 41940 tracks, val 150 logs / 8235 tracks (6s)
+skip GRU s1 (exists)
+    [GRU s2] epoch 1/6 loss 1.5070 (88s)
+    [GRU s2] epoch 2/6 loss 1.3805 (178s)
+    [GRU s2] epoch 3/6 loss 1.3613 (269s)
+    [GRU s2] epoch 4/6 loss 1.3487 (357s)
+    [GRU s2] epoch 5/6 loss 1.3362 (447s)
+    [GRU s2] epoch 6/6 loss 1.3304 (538s)
+GRU s2: train 539s, eval 5s | ADE_hid=1.070 hit2_hid=0.912 NLL_hid=2.317 cov90_hid=0.911 NLL_det=1.183 AUROC=0.980 Brier=0.047 ECE=0.004 ghost@R90=0.054 FDR@0.5=0.150 recall@0.5=0.895 recall_near@0.5=0.898 ADE_long=1.823 hit2_long=0.682 NLL_long=3.350 cov90_long=0.880 AUROC_long=0.972 Brier_long=0.022 ECE_long=0.003 share_long_hid=0.108
+    [Transformer s1] epoch 1/6 loss 1.7944 (42s)
+    [Transformer s1] epoch 2/6 loss 1.4161 (84s)
+    [Transformer s1] epoch 3/6 loss 1.3890 (125s)
+    [Transformer s1] epoch 4/6 loss 1.3716 (167s)
+    [Transformer s1] epoch 5/6 loss 1.3562 (208s)
+    [Transformer s1] epoch 6/6 loss 1.3466 (250s)
+Transformer s1: train 250s, eval 6s | ADE_hid=1.103 hit2_hid=0.902 NLL_hid=2.398 cov90_hid=0.901 NLL_det=1.194 AUROC=0.980 Brier=0.047 ECE=0.005 ghost@R90=0.054 FDR@0.5=0.154 recall@0.5=0.902 recall_near@0.5=0.913 ADE_long=2.081 hit2_long=0.596 NLL_long=3.645 cov90_long=0.883 AUROC_long=0.975 Brier_long=0.022 ECE_long=0.003 share_long_hid=0.108
+    [Transformer s2] epoch 1/6 loss 1.7578 (44s)
+    [Transformer s2] epoch 2/6 loss 1.4199 (86s)
+    [Transformer s2] epoch 3/6 loss 1.3908 (127s)
+    [Transformer s2] epoch 4/6 loss 1.3718 (168s)
+    [Transformer s2] epoch 5/6 loss 1.3562 (211s)
+    [Transformer s2] epoch 6/6 loss 1.3454 (253s)
+Transformer s2: train 253s, eval 5s | ADE_hid=1.102 hit2_hid=0.902 NLL_hid=2.388 cov90_hid=0.907 NLL_det=1.194 AUROC=0.981 Brier=0.047 ECE=0.004 ghost@R90=0.052 FDR@0.5=0.148 recall@0.5=0.901 recall_near@0.5=0.910 ADE_long=2.077 hit2_long=0.597 NLL_long=3.642 cov90_long=0.882 AUROC_long=0.976 Brier_long=0.021 ECE_long=0.002 share_long_hid=0.108
+skip BGM s1 (exists)
+    [BGM s2] epoch 1/2 loss -0.3593 (948s)
+    [BGM s2] epoch 2/2 loss -0.4520 (1888s)
+BGM s2: train 1888s, eval 83s | ADE_hid=0.556 hit2_hid=0.973 NLL_hid=0.904 cov90_hid=0.876 NLL_det=-0.681 AUROC=0.979 Brier=0.049 ECE=0.008 ghost@R90=0.056 FDR@0.5=0.148 recall@0.5=0.885 recall_near@0.5=0.905 ADE_long=1.151 hit2_long=0.855 NLL_long=2.262 cov90_long=0.918 AUROC_long=0.969 Brier_long=0.024 ECE_long=0.003 share_long_hid=0.108
+    [KF-T s1] epoch 1/1 loss 0.2030 (401s)
+KF-T s1: train 405s, eval 44s | ADE_hid=0.625 hit2_hid=0.966 NLL_hid=1.375 cov90_hid=0.789 NLL_det=-0.335 AUROC=0.843 Brier=0.170 ECE=0.169 ghost@R90=1.000 FDR@0.5=0.388 recall@0.5=0.868 recall_near@0.5=0.832 ADE_long=1.331 hit2_long=0.818 NLL_long=2.814 cov90_long=0.856 AUROC_long=0.500 Brier_long=0.043 ECE_long=0.042 share_long_hid=0.108
+    [KF-T s2] epoch 1/1 loss 0.2050 (404s)
+KF-T s2: train 407s, eval 43s | ADE_hid=0.624 hit2_hid=0.966 NLL_hid=1.378 cov90_hid=0.786 NLL_det=-0.337 AUROC=0.843 Brier=0.170 ECE=0.169 ghost@R90=1.000 FDR@0.5=0.388 recall@0.5=0.868 recall_near@0.5=0.832 ADE_long=1.328 hit2_long=0.819 NLL_long=2.808 cov90_long=0.854 AUROC_long=0.500 Brier_long=0.043 ECE_long=0.042 share_long_hid=0.108
+    [KF-Decay s1] epoch 1/1 loss -0.0521 (410s)
+KF-Decay s1: train 410s, eval 44s | ADE_hid=0.625 hit2_hid=0.966 NLL_hid=1.375 cov90_hid=0.789 NLL_det=-0.335 AUROC=0.924 Brier=0.094 ECE=0.031 ghost@R90=0.205 FDR@0.5=0.287 recall@0.5=0.775 recall_near@0.5=0.752 ADE_long=1.331 hit2_long=0.818 NLL_long=2.814 cov90_long=0.856 AUROC_long=0.829 Brier_long=0.038 ECE_long=0.015 share_long_hid=0.108
+    [KF-Decay s2] epoch 1/1 loss -0.0498 (412s)
+KF-Decay s2: train 412s, eval 44s | ADE_hid=0.624 hit2_hid=0.966 NLL_hid=1.378 cov90_hid=0.786 NLL_det=-0.337 AUROC=0.924 Brier=0.094 ECE=0.031 ghost@R90=0.205 FDR@0.5=0.287 recall@0.5=0.775 recall_near@0.5=0.752 ADE_long=1.328 hit2_long=0.819 NLL_long=2.808 cov90_long=0.854 AUROC_long=0.829 Brier_long=0.038 ECE_long=0.014 share_long_hid=0.108
+    [BF-Const s1] epoch 1/1 loss -0.0557 (430s)
+BF-Const s1: train 430s, eval 45s | ADE_hid=0.625 hit2_hid=0.966 NLL_hid=1.375 cov90_hid=0.789 NLL_det=-0.335 AUROC=0.925 Brier=0.094 ECE=0.036 ghost@R90=0.214 FDR@0.5=0.281 recall@0.5=0.763 recall_near@0.5=0.736 ADE_long=1.331 hit2_long=0.818 NLL_long=2.814 cov90_long=0.856 AUROC_long=0.830 Brier_long=0.038 ECE_long=0.021 share_long_hid=0.108
+    [BF-Const s2] epoch 1/1 loss -0.0533 (430s)
+BF-Const s2: train 430s, eval 45s | ADE_hid=0.624 hit2_hid=0.966 NLL_hid=1.378 cov90_hid=0.786 NLL_det=-0.337 AUROC=0.925 Brier=0.094 ECE=0.036 ghost@R90=0.217 FDR@0.5=0.279 recall@0.5=0.762 recall_near@0.5=0.734 ADE_long=1.328 hit2_long=0.819 NLL_long=2.808 cov90_long=0.854 AUROC_long=0.830 Brier_long=0.038 ECE_long=0.022 share_long_hid=0.108
+    [BF-Vis s1] epoch 1/1 loss -0.0346 (479s)
+BF-Vis s1: train 479s, eval 54s | ADE_hid=0.625 hit2_hid=0.966 NLL_hid=1.375 cov90_hid=0.789 NLL_det=-0.335 AUROC=0.921 Brier=0.093 ECE=0.012 ghost@R90=0.213 FDR@0.5=0.242 recall@0.5=0.702 recall_near@0.5=0.675 ADE_long=1.331 hit2_long=0.818 NLL_long=2.814 cov90_long=0.856 AUROC_long=0.791 Brier_long=0.039 ECE_long=0.008 share_long_hid=0.108
+    [BF-Vis s2] epoch 1/1 loss -0.0312 (479s)
+BF-Vis s2: train 479s, eval 55s | ADE_hid=0.624 hit2_hid=0.966 NLL_hid=1.378 cov90_hid=0.786 NLL_det=-0.337 AUROC=0.920 Brier=0.094 ECE=0.011 ghost@R90=0.214 FDR@0.5=0.244 recall@0.5=0.703 recall_near@0.5=0.676 ADE_long=1.328 hit2_long=0.819 NLL_long=2.808 cov90_long=0.854 AUROC_long=0.786 Brier_long=0.039 ECE_long=0.009 share_long_hid=0.108
+done (no aggregation)

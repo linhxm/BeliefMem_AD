@@ -1,0 +1,23 @@
+logs 40   occlusion gaps 12660   hidden frames 96134
+hidden frames within 30 m of ego: 4%
+
+1) Gap length (s) by class  [median / p90 / share that reappear]
+   cyclist    n=  343  med  0.2  p90  1.5  reappear 85%
+   pedestrian n= 2312  med  0.3  p90  2.0  reappear 87%
+   vehicle    n=10005  med  0.2  p90  1.8  reappear 86%
+
+2) Memory hit-rate (error < 2.0 m) vs time since last sighting
+   class       model   (0.0, 0.5] (0.5, 1.0] (1.0, 2.0] (2.0, 3.0] (3.0, 5.0] (5.0, 8.0] (8.0, 16.0]
+   cyclist     const-v        98%        92%        91%        84%        81%        90%       100%
+   cyclist     static         93%        71%        71%        67%        79%        90%       100%
+   pedestrian  const-v       100%       100%        96%        88%        82%        75%        87%
+   pedestrian  static        100%       100%        81%        41%        34%        36%        54%
+   vehicle     const-v        98%        94%        91%        82%        74%        69%        65%
+   vehicle     static         92%        76%        71%        71%        72%        76%        78%
+
+   frame counts per bin: [33928, 16454, 16138, 9310, 10296, 6673, 3335]
+
+3) Longest horizon T with hit-rate >= 80% (const-v), per class
+   cyclist     T ~ 16.0 s
+   pedestrian  T ~ 5.0 s
+   vehicle     T ~ 3.0 s

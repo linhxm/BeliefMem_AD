@@ -1,0 +1,14 @@
+# environment
+.venv/
+__pycache__/
+*.pyc
+.claude/
+
+# data: Argoverse 2 (CC BY-NC-SA 4.0, do not redistribute) and processed caches
+data/
+
+# heavy run artifacts (records, checkpoints, raw logs); reports, configs, metrics and figures are kept
+runs/**/*.npz
+runs/**/*.pt
+runs/**/*.log
+runs/**/*.out
