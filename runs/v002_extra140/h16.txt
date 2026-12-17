@@ -1,0 +1,53 @@
+D:\COMP\RESEARCH\BeliefMem_AD\scripts\h16_extrapolation.py:34: RuntimeWarning: Mean of empty slice
+  nll = lambda d, i: np.clip(d["nll"][i], None, 50).mean()
+D:\App_Downloads\Python314\Lib\site-packages\numpy\_core\_methods.py:142: RuntimeWarning: invalid value encountered in divide
+  ret = ret.dtype.type(ret / rcount)
+
+tau 1-2 (supervised): 4963 frames
+  BGM         NLL full  1.97  masked  1.97  increase -0.001 [-0.003,+0.001]
+  GRU         NLL full  3.13  masked  3.09  increase -0.037 [-0.063,-0.013] | vs BGM -0.037 [-0.062,-0.012]*
+  Mamba       NLL full  3.15  masked  3.17  increase +0.027 [-0.008,+0.065] | vs BGM +0.027 [-0.007,+0.065]
+  Transformer NLL full  3.80  masked  3.67  increase -0.131 [-0.255,-0.004] | vs BGM -0.131 [-0.252,-0.005]*
+  KF-Decay    NLL full  2.54  masked  2.54  increase -0.000 [-0.001,+0.000] | vs BGM +0.001 [-0.001,+0.003]
+
+tau >= 2 (all): 1590 frames
+  BGM         NLL full  3.13  masked  3.13  increase -0.002 [-0.007,+0.002]
+  GRU         NLL full  4.69  masked  4.93  increase +0.243 [+0.076,+0.399] | vs BGM +0.245 [+0.075,+0.403]*
+  Mamba       NLL full  4.61  masked  5.13  increase +0.527 [+0.188,+0.819] | vs BGM +0.529 [+0.188,+0.823]*
+  Transformer NLL full  6.35  masked  6.58  increase +0.228 [-0.334,+0.640] | vs BGM +0.230 [-0.331,+0.642]
+  KF-Decay    NLL full  3.65  masked  3.65  increase -0.001 [-0.002,+0.001] | vs BGM +0.002 [-0.003,+0.006]
+
+tau >= 2, moving: 510 frames
+  BGM         NLL full  4.47  masked  4.46  increase -0.006 [-0.016,+0.002]
+  GRU         NLL full  5.77  masked  6.32  increase +0.550 [+0.228,+0.850] | vs BGM +0.556 [+0.232,+0.855]*
+  Mamba       NLL full  6.50  masked  7.09  increase +0.594 [+0.024,+1.103] | vs BGM +0.600 [+0.035,+1.106]*
+  Transformer NLL full  8.04  masked  8.04  increase +0.002 [-0.877,+0.916] | vs BGM +0.007 [-0.872,+0.920]
+  KF-Decay    NLL full  4.03  masked  4.03  increase -0.000 [-0.002,+0.002] | vs BGM +0.006 [-0.003,+0.017]
+
+tau >= 2, static: 1080 frames
+  BGM         NLL full  2.50  masked  2.50  increase -0.000 [-0.004,+0.005]
+  GRU         NLL full  4.18  masked  4.27  increase +0.098 [-0.069,+0.252] | vs BGM +0.099 [-0.071,+0.256]
+  Mamba       NLL full  3.72  masked  4.21  increase +0.496 [+0.117,+0.821] | vs BGM +0.496 [+0.115,+0.826]*
+  Transformer NLL full  5.56  masked  5.90  increase +0.335 [-0.307,+0.767] | vs BGM +0.336 [-0.310,+0.769]
+  KF-Decay    NLL full  3.47  masked  3.47  increase -0.001 [-0.002,+0.001] | vs BGM -0.000 [-0.005,+0.003]
+
+tau 2-3: 1104 frames
+  BGM         NLL full  2.86  masked  2.86  increase -0.001 [-0.007,+0.003]
+  GRU         NLL full  4.14  masked  4.22  increase +0.075 [-0.008,+0.174] | vs BGM +0.076 [-0.009,+0.176]
+  Mamba       NLL full  4.13  masked  4.36  increase +0.228 [+0.060,+0.408] | vs BGM +0.229 [+0.065,+0.410]*
+  Transformer NLL full  5.68  masked  5.65  increase -0.026 [-0.365,+0.302] | vs BGM -0.025 [-0.367,+0.299]
+  KF-Decay    NLL full  3.33  masked  3.33  increase -0.000 [-0.001,+0.001] | vs BGM +0.001 [-0.003,+0.007]
+
+tau 3-5: 410 frames
+  BGM         NLL full  3.44  masked  3.43  increase -0.003 [-0.010,+0.005]
+  GRU         NLL full  5.42  masked  5.88  increase +0.458 [+0.172,+0.776] | vs BGM +0.461 [+0.167,+0.780]*
+  Mamba       NLL full  5.34  masked  6.31  increase +0.970 [+0.335,+1.493] | vs BGM +0.973 [+0.329,+1.502]*
+  Transformer NLL full  7.12  masked  8.34  increase +1.217 [+0.233,+1.988] | vs BGM +1.220 [+0.233,+1.996]*
+  KF-Decay    NLL full  4.10  masked  4.10  increase -0.001 [-0.003,+0.002] | vs BGM +0.003 [-0.005,+0.009]
+
+tau >= 5: 76 frames
+  BGM         NLL full  5.50  masked  5.49  increase -0.007 [+nan,+nan]
+  GRU         NLL full  8.71  masked 10.24  increase +1.526 [+nan,+nan] | vs BGM +1.534 [+nan,+nan]
+  Mamba       NLL full  7.61  masked 10.10  increase +2.488 [+nan,+nan] | vs BGM +2.496 [+nan,+nan]
+  Transformer NLL full 12.03  masked 10.62  increase -1.410 [+nan,+nan] | vs BGM -1.402 [+nan,+nan]
+  KF-Decay    NLL full  5.88  masked  5.88  increase -0.000 [+nan,+nan] | vs BGM +0.007 [+nan,+nan]

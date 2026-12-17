@@ -1,0 +1,8 @@
+{
+ "BGM": 9504,
+ "GRU": 51270,
+ "KF-Decay": 24,
+ "Mamba": 66184,
+ "BGM-noCtx": 894,
+ "BGM-motionNoCtx": 7358
+}

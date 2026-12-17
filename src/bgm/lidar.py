@@ -42,11 +42,12 @@ def depth_map(x, y, z):
     return d
 
 
-def _fetch(key, tries=3):
+def _fetch(key, tries=5):
     import pyarrow.feather as pf
     for t in range(tries):
         try:
-            raw = urllib.request.urlopen(f"{BUCKET}/{key}", timeout=120).read()
+            # short timeout: one dead connection with timeout=120 once stalled a whole log for 15+ min
+            raw = urllib.request.urlopen(f"{BUCKET}/{key}", timeout=30).read()
             tb = pf.read_table(io.BytesIO(raw), columns=["x", "y", "z"])
             x, y, z = (tb.column(c).to_numpy().astype(np.float32) for c in ("x", "y", "z"))
             return int(os.path.basename(key)[:-8]), depth_map(x, y, z)
@@ -94,5 +95,4 @@ if __name__ == "__main__":
             build_log(split, log, d)
         except Exception as e:
             print("FAIL", log, e, flush=True)
-        if (i + 1) % 10 == 0 or i == 0:
-            print(f"{split}: {i + 1}/{len(logs)} logs ({time.time() - t0:.0f}s)", flush=True)
+        print(f"{split}: {i + 1}/{len(logs)} logs ({time.time() - t0:.0f}s)", flush=True)

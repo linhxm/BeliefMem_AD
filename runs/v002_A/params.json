@@ -1,0 +1,17 @@
+{
+ "BGM-LM-motionNoCtx": 8478,
+ "BGM-LM": 10784,
+ "KF-Decay": 24,
+ "BGM-LM-noNeg": 10784,
+ "BGM-LM-negCov": 10784,
+ "BGM-LM-negGate": 10784,
+ "BGM-LM-constQ": 9374,
+ "BGM-LM-noAccel": 9502,
+ "BGM-LM-Decay": 9407,
+ "BGM-LM-noCtx": 1246,
+ "GRU": 51782,
+ "Transformer": 68806,
+ "BF-Const": 24,
+ "BF-VisL": 24,
+ "Mamba": 66696
+}

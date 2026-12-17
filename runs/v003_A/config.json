@@ -1,0 +1,32 @@
+{
+ "tag": "v003_A",
+ "models": [
+  "BGM3-noS",
+  "BGM3-fixPi",
+  "BGM3-noPartial",
+  "BGM3-noCal"
+ ],
+ "seeds": [
+  0
+ ],
+ "train_logs": 600,
+ "val_logs": null,
+ "dev_logs": 100,
+ "dev_first": false,
+ "epochs_deep": 20,
+ "epochs_bgm": 8,
+ "epochs_classical": 4,
+ "epochs_mamba": 10,
+ "no_agg": true,
+ "budget_min": null,
+ "ref": "BGM",
+ "version": "v1",
+ "dataset": "nusc",
+ "stride": 1,
+ "nusc_sim": false,
+ "city": null,
+ "n_boot": 300,
+ "threads": 12,
+ "beta_nll": 0.0,
+ "max_tau_pos": null
+}

@@ -36,6 +36,7 @@ def make_batch(L, idx=None):
         X=tt(g(L["X"]).astype(np.float32) * mask[..., None]), anchor=tt(g(L["anchor"])), self=tt(g(L["self_slot"]), torch.long),
         rad=tt(L["rad"][idx]), cls=tt(L["cls"][idx], torch.long), rng=tt(g(L["rng"])), tau=tt(tau),
         pts=tt(g(L["pts"])), ego=tt(L["ego"]), occ=tt(L["occ"]), ov=tt(L["occ_valid"], torch.bool),
+        zrad=tt(g(L["zrad"]) if "zrad" in L else np.broadcast_to(L["rad"][idx][:, None], (N, K))),
         **({"depth": tt(L["depth"].astype(np.float32)), "ego_cs": tt(L["ego_cs"]),
             "lanes": None if L.get("lanes") is None else {k: tt(v) for k, v in L["lanes"].items()}}
            if "depth" in L else {}))
@@ -48,14 +49,36 @@ def gauss_nll(mu, cov, y):
     return 0.5 * (m + torch.logdet(cov)) + LOG2PI
 
 
-def loss_fn(out, B, max_tau_pos=None):
+def mix_nll(pi, mu, cov, y):
+    """- log sum_m pi_m N(y; mu_m, cov_m); pi [n,M], mu [n,M,2], cov [n,M,2,2], y [n,2]."""
+    d = (y[:, None] - mu)[..., None]
+    m2 = (d.transpose(-1, -2) @ torch.linalg.solve(cov, d))[..., 0, 0]
+    lp = torch.log(pi.clamp_min(1e-9)) - 0.5 * (m2 + torch.logdet(cov)) - LOG2PI
+    return -torch.logsumexp(lp, -1)
+
+
+def loss_fn(out, B, max_tau_pos=None, beta_nll=0.0):
     """max_tau_pos: supervise position only where time since detection <= max_tau_pos
-    (length-extrapolation test); the existence loss always uses every frame."""
+    (length-extrapolation test); the existence loss always uses every frame.
+    beta_nll (v004): beta-NLL (Seitzer et al. 2022), each position term weighted by stop-grad(mean variance)^beta,
+    so wide predictions cannot buy a lower loss by giving up on the mean."""
     ex = B["exist"]; m = B["mask"]
     sp = ex if max_tau_pos is None else ex & (B["tau"] <= max_tau_pos)
-    nll = gauss_nll(out["mu"][sp], out["cov"][sp], B["gt"][sp]).mean()
+    cov = out["cov"][sp]
+    if "mix_pi" in out:                      # v005 regime mixture: NLL of the mixture, not of its moment match
+        nll = mix_nll(out["mix_pi"][sp], out["mix_mu"][sp], out["mix_cov"][sp], B["gt"][sp])
+    else:
+        nll = gauss_nll(out["mu"][sp], cov, B["gt"][sp])
+    if beta_nll:
+        nll = nll * (cov.diagonal(dim1=-2, dim2=-1).mean(-1).detach() ** beta_nll)
+    nll = nll.mean()
     y = ex.float()[m]; p = out["r"][m]
     bce = -(y * torch.log(p) + (1 - y) * torch.log(1 - p)).mean()
+    if "mix_pi" in out and out["mix_pi"][..., 0].abs().sum() > 0:
+        # v005 auxiliary: the standing regime's probability against "GT speed < 0.5 m/s" (keeps the regimes apart)
+        ys = (B["gt_vel"].norm(dim=-1) < 0.5).float()[ex]
+        ps = out["mix_pi"][..., 0][ex].clamp(1e-5, 1 - 1e-5)
+        bce = bce + 0.1 * (-(ys * torch.log(ps) + (1 - ys) * torch.log(1 - ps)).mean())
     return nll + bce, nll.item(), bce.item()
 
 
@@ -90,9 +113,10 @@ def fit_fixed_T(logs):
 
 
 def train_model(name, train_logs, epochs, lr, seed, max_tracks=192, log=print, time_budget=None, F=14,
-                max_tau_pos=None):
+                max_tau_pos=None, beta_nll=0.0):
     torch.manual_seed(seed); random.seed(seed); np.random.seed(seed)
     model = build(name, F)
+    beta_nll = beta_nll or getattr(model, "beta_nll", 0.0)
     if name == "KF-T":
         model.fixed_T = fit_fixed_T(train_logs)
     opt = torch.optim.Adam(model.parameters(), lr=lr)
@@ -107,7 +131,7 @@ def train_model(name, train_logs, epochs, lr, seed, max_tracks=192, log=print, t
             for idx in chunks(L, max_tracks):
                 B = make_batch(L, idx)
                 out = model(B)
-                loss, nll, bce = loss_fn(out, B, max_tau_pos)
+                loss, nll, bce = loss_fn(out, B, max_tau_pos, beta_nll)
                 if not torch.isfinite(loss):
                     continue
                 opt.zero_grad(); loss.backward()
@@ -126,10 +150,11 @@ def train_model(name, train_logs, epochs, lr, seed, max_tracks=192, log=print, t
 
 
 @torch.no_grad()
-def predict_records(model, logs, max_tracks=192):
-    """One row per (track, frame) inside the window."""
-    cols = {k: [] for k in ("log", "cls", "det", "exist", "tau", "rng", "speed", "pts", "err",
-                            "err_al", "err_ac", "nll", "m2", "r", "tr_cov")}
+def predict_records(model, logs, max_tracks=192, ids=False):
+    """One row per (track, frame) inside the window. ids=True also keeps the track index, the frame and the
+    predicted mean (v004 per-object analysis)."""
+    keys = ("log", "cls", "det", "exist", "tau", "rng", "speed", "pts", "err", "err_al", "err_ac", "nll", "m2", "r", "tr_cov")
+    cols = {k: [] for k in keys + (("track", "frame", "mu") if ids else ())}
     for li, L in enumerate(logs):
         for idx in chunks(L, max_tracks):
             B = make_batch(L, idx)
@@ -151,7 +176,11 @@ def predict_records(model, logs, max_tracks=192):
             e = mu - gt
             cols["err_al"].append((e * u).sum(-1).numpy())
             cols["err_ac"].append((e[:, 0] * -u[:, 1] + e[:, 1] * u[:, 0]).numpy())
-            cols["nll"].append(gauss_nll(mu, cov, gt).numpy()); cols["m2"].append(m2.numpy())
+            nll = mix_nll(out["mix_pi"][m], out["mix_mu"][m], out["mix_cov"][m], gt) if "mix_pi" in out else gauss_nll(mu, cov, gt)
+            cols["nll"].append(nll.detach().numpy()); cols["m2"].append(m2.detach().numpy())
             cols["r"].append(out["r"][m].numpy())
             cols["tr_cov"].append(cov.diagonal(dim1=-2, dim2=-1).sum(-1).numpy())
+            if ids:
+                cols["track"].append(torch.as_tensor(idx)[:, None].expand_as(m)[m].numpy())
+                cols["frame"].append(B["frame"][m].numpy()); cols["mu"].append(mu.detach().numpy())
     return {k: np.concatenate(v) for k, v in cols.items()}

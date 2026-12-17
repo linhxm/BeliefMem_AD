@@ -105,11 +105,25 @@ def load_log(log_dir):
                 self_slot=self_slot, cls=cls, rad=rad, exist=exist, rng=rng_.astype(np.float32))
 
 
-def simulate_detector(L, seed=0):
+def subsample(L, stride):
+    """Keep every stride-th frame of a loaded log (v004: AV2 at 2 Hz with stride 5), before the detector simulation."""
+    if stride == 1:
+        return L
+    for k in ("t", "ego", "ego_cs", "ts", "occ", "occ_valid"):
+        L[k] = L[k][::stride]
+    for k in ("pos", "vel", "pts", "self_slot", "exist", "rng"):
+        L[k] = L[k][:, ::stride]
+    L["T"] = len(L["t"])
+    return L
+
+
+def simulate_detector(L, seed=0, after=H_AFTER, pd_coef=None):
+    """pd_coef = (a, b): p_det = sigmoid(a + b log1p(pts)) instead of the AV2 curve (v004: fitted to CenterPoint on nuScenes)."""
     h = zlib.crc32(L["name"].encode()) ^ seed
     rs = np.random.default_rng(h)
     pts, exist, r = L["pts"], L["exist"], L["rng"]
-    pdet = 1.0 / (1.0 + np.exp(-2.0 * (np.log1p(pts) - np.log1p(3.0))))
+    lg = 2.0 * (np.log1p(pts) - np.log1p(3.0)) if pd_coef is None else pd_coef[0] + pd_coef[1] * np.log1p(pts)
+    pdet = 1.0 / (1.0 + np.exp(-lg))
     det = exist & (rs.random(pts.shape) < pdet)
     s_pos = 0.15 + 0.01 * r + 0.5 / np.sqrt(1.0 + pts)
     s_vel = 0.3 + 0.02 * r
@@ -127,7 +141,7 @@ def simulate_detector(L, seed=0):
             continue
         e = np.where(exist[n])[0]
         start[n] = d[0]
-        end[n] = min(T - 1, e[-1] + H_AFTER)
+        end[n] = min(T - 1, e[-1] + after)
     L.update(start=start, end=end)
     return L
 
@@ -194,20 +208,23 @@ def slim(L, max_occ=64, radius=60.0):
     return L
 
 
-def build_split(root, split, max_logs=None, seed=0, cache=None, version="v1", cache_dir=None):
+def build_split(root, split, max_logs=None, seed=0, cache=None, version="v1", cache_dir=None, skip=0, stride=1):
     """version 'v2' keeps only logs with lidar_depth.npz and adds LiDAR + lane features.
-    cache_dir names the cache after the number of logs actually used (<split>_<n>[_v2].pt).
+    skip drops the first eligible logs (dev split = train logs held out after the training logs).
+    cache_dir names the cache after the logs actually used (<split>_<n>[_v2].pt, or <split>_<skip>+<n>...).
     A cache is used only if it holds exactly the eligible logs; otherwise it is rebuilt
-    (adding LiDAR to more logs used to load a stale cache silently)."""
+    (adding LiDAR to more logs used to load a stale cache silently).
+    stride > 1 keeps every stride-th frame (v004 frame-rate study; cache name gets _s<stride>)."""
+    assert stride == 1 or version == "v1", "frame subsampling is implemented for v1 features only"
     dirs = sorted(glob.glob(os.path.join(root, split, "*")))
     dirs = [d for d in dirs if os.path.exists(os.path.join(d, "annotations.feather"))]
     if version == "v2":
         from .features_v2 import add_v2
         dirs = [d for d in dirs if os.path.exists(os.path.join(d, "lidar_depth.npz"))]
-    if max_logs:
-        dirs = dirs[:max_logs]
+    dirs = dirs[skip:skip + max_logs] if max_logs else dirs[skip:]
     if cache_dir:
-        cache = os.path.join(cache_dir, f"{split}_{len(dirs)}{'_v2' if version == 'v2' else ''}.pt")
+        n = f"{skip}+{len(dirs)}" if skip else f"{len(dirs)}"
+        cache = os.path.join(cache_dir, f"{split}_{n}{'_v2' if version == 'v2' else ''}{f'_s{stride}' if stride > 1 else ''}.pt")
     if cache and os.path.exists(cache):
         logs = torch.load(cache, weights_only=False)
         if [L["name"] for L in logs] == [os.path.basename(d) for d in dirs]:
@@ -216,7 +233,7 @@ def build_split(root, split, max_logs=None, seed=0, cache=None, version="v1", ca
         del logs
     logs = []
     for i, d in enumerate(dirs):
-        L = cv_features(simulate_detector(load_log(d), seed))
+        L = cv_features(simulate_detector(subsample(load_log(d), stride), seed, after=H_AFTER // stride))
         if version == "v2":
             L = add_v2(L, d)
         keep = L["start"] >= 0
@@ -227,5 +244,6 @@ def build_split(root, split, max_logs=None, seed=0, cache=None, version="v1", ca
         if (i + 1) % 50 == 0:
             print(f"  {split}: {i + 1}/{len(dirs)} logs", flush=True)
     if cache:
+        os.makedirs(os.path.dirname(cache) or ".", exist_ok=True)
         torch.save(logs, cache)
     return [slim(L) for L in logs]

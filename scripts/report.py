@@ -15,7 +15,8 @@ ORDER = ["KF-T", "KF-Decay", "BF-Const", "BF-Vis", "GRU", "Transformer", "Mamba"
          "GRU-pure", "Transformer-pure", "Mamba-pure", "Hybrid(KF+GRU)", "BGM", "BGM-noNeg", "BGM-meanPD",
          "BGM-noVisPD", "BGM-noCtx", "BGM-Decay",
          "BF-VisL", "BGM-L", "BGM-M", "BGM-LM", "BGM-LM-noNeg", "BGM-LM-meanPD", "BGM-LM-noVisPD",
-         "BGM-LM-Decay", "BGM-LM-noCtx"]
+         "BGM-LM-Decay", "BGM-LM-noCtx",
+         "BGM-motionNoCtx", "BGM-noAccel", "BGM-robust", "BGM-robust-beta", "BGM-mix", "BGM-qcap", "BGM3", "BGM3-noS", "BGM3-fixPi", "BGM3-noPartial", "BGM3-noCal", "BGM-LM-motionNoCtx", "BGM-LM-negCov", "BGM-LM-negGate", "BGM-LM-constQ", "BGM-LM-noAccel"]
 MAIN = ["ADE_long", "hit2_long", "NLL_long", "cov90_long", "Brier", "ECE", "AUROC", "ghost@R90",
         "Brier_long", "ECE_long", "recall_near@0.5", "NLL_det",
         "ANEES_long", "cov_err_long", "ADE_mveh_long", "hit2_mveh_long", "NLL_mveh_long", "cov90_mveh_long"]
@@ -44,6 +45,7 @@ def fmt(v, k):
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--tag", default="v001"); ap.add_argument("--n_boot", type=int, default=300)
+    ap.add_argument("--ref", default=None, help="reference model of the paired table (default BGM-LM or BGM)")
     a = ap.parse_args()
     out = os.path.join(os.path.dirname(__file__), "..", "runs", a.tag)
     R = load(out)
@@ -74,7 +76,7 @@ def main():
 
     # 2) bootstrap CIs + paired diffs vs BGM on seed 0
     s0 = [m for m in models if 0 in R[m]]
-    ref = "BGM-LM" if "BGM-LM" in s0 else "BGM"
+    ref = a.ref or ("BGM-LM" if "BGM-LM" in s0 else "BGM")
     if ref in s0:
         boot = bootstrap({m: R[m][0] for m in s0}, s0, n_boot=a.n_boot, ref=ref)
         json.dump(boot, open(os.path.join(out, "metrics_boot_s0.json"), "w"), indent=1, default=float)

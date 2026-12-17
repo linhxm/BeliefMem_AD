@@ -1,0 +1,23 @@
+  train: 50/150 logs
+  train: 100/150 logs
+  train: 150/150 logs
+val 150 logs (0 seen by v001_stage2), F=22
+BGM-LM-Decay s0: 163s
+BGM-LM-meanPD s0: 162s
+BGM-LM-noCtx s0: 185s
+BGM-LM-noNeg s0: 189s
+BGM-LM-noVisPD s0: 195s
+BGM-LM s0: 203s
+BGM-LM s1: 202s
+BGM-LM s2: 207s
+BGM-L s0: 158s
+BGM-M s0: 187s
+BGM s0: 149s
+BGM s1: 143s
+BGM s2: 141s
+GRU s0: 10s
+GRU s1: 10s
+GRU s2: 10s
+KF-Decay s0: 72s
+KF-Decay s1: 70s
+KF-Decay s2: 71s

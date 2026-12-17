@@ -4,6 +4,10 @@ __pycache__/
 *.pyc
 .claude/
 
+# local working notes for the assistant (not part of the repo)
+CLAUDE.md
+HANDOFF.md
+
 # data: Argoverse 2 (CC BY-NC-SA 4.0, do not redistribute) and processed caches
 data/
 
@@ -12,3 +16,23 @@ runs/**/*.npz
 runs/**/*.pt
 runs/**/*.log
 runs/**/*.out
+# nuScenes-derived detections / tracker outputs (licence: no redistribution)
+runs/**/dets.json
+runs/**/dets_*.json
+runs/**/res_*.json
+runs/**/polymot_dump*
+
+# kaggle packaging and downloaded outputs
+kaggle/code_ds/
+kaggle/out_*/
+kaggle/jobs/
+
+# external code (cloned)
+third_party/
+kaggle/nusc_ds/
+kaggle/nusc_prep_ds/
+# nuScenes-derived scene lists / tokens / per-object tables (licence: no redistribution), binary per-log results
+runs/**/scenes.json
+runs/**/first_token.json
+runs/**/*.csv
+runs/**/*.pkl

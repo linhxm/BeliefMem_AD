@@ -111,6 +111,61 @@ def test_neg_modes():
         assert torch.allclose(g0[k], no[k], atol=1e-4), k
 
 
+def test_mixture_measurement():
+    """v004 meas='mix': with outlier share ~0 it equals the Gaussian update; a far-off detection barely moves the
+    belief when outliers are allowed; q_cap bounds sigma_acc; gradients reach the outlier parameters."""
+    torch.manual_seed(0)
+    B = _toy_batch([True] * 20, K=20)
+    kw = dict(learned=True, motion_ctx=False)
+    gauss = BeliefFilter(**kw).eval()
+    mix = BeliefFilter(**kw, meas="mix").eval()
+    mix.load_state_dict(gauss.state_dict(), strict=False)
+    with torch.no_grad():
+        mix.po_c.fill_(-30.0)
+        assert torch.allclose(mix(B)["mu"], gauss(B)["mu"], atol=1e-4)
+        B2 = _toy_batch([True] * 20, K=20)
+        B2["z_loc"][0, 12] += torch.tensor([0.0, 15.0])               # one detection 15 m off
+        mix.po_c.fill_(-2.0)
+        jump_g = (gauss(B2)["mu"][0, 12] - gauss(B)["mu"][0, 12]).norm()
+        jump_m = (mix(B2)["mu"][0, 12] - mix(B)["mu"][0, 12]).norm()
+    assert jump_m < 0.2 * jump_g, (jump_m.item(), jump_g.item())
+    cap = BeliefFilter(**kw, q_cap=True)
+    with torch.no_grad():
+        cap.q_c.fill_(50.0)
+        sa = cap._sigma_acc(torch.zeros(3, cap.hid), torch.eye(3), torch.tensor([30.0, 30.0, 30.0]), torch.zeros(3, 0))
+    assert (sa <= torch.tensor([3.0, 1.5, 3.0])[:, None] + 0.021).all(), sa
+    m2 = BeliefFilter(**kw, meas="mix")
+    out = m2(B2); (out["mu"].sum() + out["cov"].sum()).backward()
+    assert m2.po_c.grad is not None and torch.isfinite(m2.po_c.grad).all() and m2.po_c.grad.abs().sum() > 0
+
+
+def test_bgm3_regimes():
+    """v005 BGM-3: the velocity evidence drives the standing regime; a hidden standing object does not drift;
+    the 2-regime ablation never uses S; gradients are finite."""
+    from bgm.bgm3 import BeliefFilter3
+    torch.manual_seed(0)
+    pat = [True] * 8 + [False] * 12
+    Bm = _toy_batch(pat, K=20)                                            # moving at 5 m/s, vz = 5
+    Bs = _toy_batch(pat, K=20)
+    Bs["z_loc"] = torch.zeros_like(Bs["z_loc"]); Bs["vz"] = torch.zeros_like(Bs["vz"])
+    Bs["occ"][:, 1, :2] = Bs["origin"]                                    # self disk stays at the start
+    f = BeliefFilter3().eval()
+    with torch.no_grad():
+        om, os_ = f(Bm), f(Bs)
+    assert om["mix_pi"][0, 7, 0] < 0.05, om["mix_pi"][0, 7]               # moving: standing regime ruled out
+    assert os_["mix_pi"][0, 7, 0] > 0.5, os_["mix_pi"][0, 7]              # standing: standing regime wins (untrained)
+    drift = (os_["mu"][0, -1] - os_["mu"][0, 7]).norm()
+    assert drift < 0.3, drift                                             # hidden standing object stays put
+    assert abs(om["mu"][0, -1, 0].item() - (10 + 5.0 * 1.9)) < 1.5        # moving one keeps going while hidden
+    f2 = BeliefFilter3(static_mode=False).eval()
+    with torch.no_grad():
+        assert f2(Bs)["mix_pi"][..., 0].abs().max() < 1e-6
+    f3 = BeliefFilter3()
+    out = f3(Bm); (out["mu"].sum() + out["cov"].sum() + out["r"].sum() + out["mix_cov"].sum()).backward()
+    g = sum(p.grad.abs().sum() for p in f3.parameters() if p.grad is not None)
+    assert torch.isfinite(g) and g > 0
+
+
 def test_position_loss_mask():
     from bgm.train import loss_fn
     K = 6

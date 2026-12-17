@@ -1,15 +1,14 @@
 {
  "tag": "v002_eff35",
  "models": [
-  "BGM",
-  "GRU",
-  "KF-Decay"
+  "BGM-motionNoCtx"
  ],
  "seeds": [
   0
  ],
  "train_logs": 35,
  "val_logs": null,
+ "dev_logs": null,
  "epochs_deep": 60,
  "epochs_bgm": 20,
  "epochs_classical": 10,

@@ -22,13 +22,21 @@ def main():
     ap.add_argument("--version", default="v2", choices=["v1", "v2"])
     ap.add_argument("--src_val_cache", default=None, help="cache the source run was evaluated on (to mark old logs)")
     ap.add_argument("--models", nargs="+", default=None, help="default: every checkpoint in runs/<src>")
+    ap.add_argument("--split", default="val", choices=["val", "train"])
+    ap.add_argument("--skip", type=int, default=0, help="e.g. --split train --skip 150: logs the source never trained on")
+    ap.add_argument("--n", type=int, default=None)
     ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--dataset", default="av2", choices=["av2", "nusc"], help="nusc: nuScenes scenes with CenterPoint (v005 val test)")
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     src, out = os.path.join(ROOT, "runs", a.src), os.path.join(ROOT, "runs", a.tag)
     os.makedirs(out, exist_ok=True)
-    va = build_split(os.path.join(ROOT, "data", "av2"), "val", cache_dir=os.path.join(ROOT, "data", "cache"),
-                     version=a.version)
+    if a.dataset == "nusc":
+        from bgm.nusc import build_nusc
+        va = build_nusc(a.split, a.n, skip=a.skip, cache_dir=os.path.join(ROOT, "data", "cache"))
+    else:
+        va = build_split(os.path.join(ROOT, "data", "av2"), a.split, a.n, cache_dir=os.path.join(ROOT, "data", "cache"),
+                         version=a.version, skip=a.skip)
     names = [L["name"] for L in va]
     old = []
     if a.src_val_cache:

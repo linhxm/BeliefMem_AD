@@ -18,6 +18,7 @@ from .geometry import ROI, N_RAYS
 from .features_v2 import lidar_feats, lane_feats, LIDAR_DIM, LANE_DIM
 
 EPS = 1e-4
+Q_CAP = torch.tensor([3.0, 1.5, 3.0])    # v004 q_cap: physical bound on sigma_acc per class (m/s^2)
 
 
 # ------------------------------------------------------------------ batched visibility
@@ -87,15 +88,25 @@ class BeliefFilter(nn.Module):
                   'cov'  : mean kept; covariance = second moment of the re-weighted points about it
                   'gate' : 'full' scaled by g = sigmoid((gate_v0 - speed) / 0.25), slow objects only
       learn_q   : (v002) process noise has a learned residual (else per-class constants only)
+      motion_ctx: (v002) the motion model (process noise, maneuver) reads the context h; if False,
+                  h only drives existence / P_D / P_S and motion uses class, speed and lanes
+      meas      : (v004) 'gauss' or 'mix': the detection is an inlier (noise R) or, with probability
+                  pi(vis, score, class), an outlier (R plus a learned wide position term); the update is the
+                  two-component Gaussian-sum update collapsed by moment matching. Real detection errors are
+                  heavy-tailed (CenterPoint: excess kurtosis 9.9) and a single Gaussian absorbs them into Q.
+      q_cap     : (v004) sigma_acc = cap_class * sigmoid(.) with physical caps (vehicle 3, pedestrian 1.5,
+                  two-wheeler 3 m/s^2) instead of an unbounded softplus
     """
 
     def __init__(self, learned=True, ctx=True, accel=True, pd_mode="learned", pd_vis=True,
                  expect_pd=True, neg_info=True, exist_mode="bernoulli", hid=32, lidar=False, lanes=False,
-                 neg_mode="full", learn_q=True, gate_v0=1.0):
+                 neg_mode="full", learn_q=True, gate_v0=1.0, motion_ctx=True, meas="gauss", q_cap=False):
         super().__init__()
         self.learned, self.ctx, self.accel = learned, ctx, accel
         self.pd_mode, self.pd_vis, self.expect_pd, self.neg_info = pd_mode, pd_vis, expect_pd, neg_info
         self.neg_mode, self.learn_q, self.gate_v0 = neg_mode, learn_q, gate_v0
+        self.motion_ctx = motion_ctx and ctx
+        self.meas, self.q_cap = meas, q_cap
         self.exist_mode, self.hid = exist_mode, hid
         self.lidar, self.lanes = lidar, lanes
         V = 3 + (LIDAR_DIM if lidar else 0); LN = LANE_DIM if lanes else 0
@@ -114,20 +125,26 @@ class BeliefFilter(nn.Module):
         hd = hid if ctx else 0
         if learned:
             if learn_q:
-                self.f_q = mlp(hd + 3 + 1 + LN, 32, 2, bias_init=0.0) # residual on log sigma_acc
+                self.f_q = mlp((hd if self.motion_ctx else 0) + 3 + 1 + LN, 32, 2, bias_init=0.0) # residual on log sigma_acc
             self.f_r = mlp(3 + 2, 16, 2, bias_init=0.0)               # residual on R (pos, vel)
             self.f_ps = mlp(hd + V + 3, 32, 1, bias_init=0.0)         # residual on survival logit
-            if accel and ctx:
+            if accel and self.motion_ctx:
                 self.f_a = mlp(hd + LN, 32, 2, bias_init=0.0)
         if pd_mode == "learned":
             self.f_pd = mlp((V if pd_vis else 0) + hd + 3, 32, 1, bias_init=0.0)
+        if meas == "mix":
+            self.f_out = mlp(3 + 1 + 3, 16, 1, bias_init=0.0)                 # vis, score, class -> outlier logit
+            self.po_c = nn.Parameter(torch.full((C,), -3.0))                   # prior outlier share ~5%
+            self.so_c = nn.Parameter(torch.full((C,), math.log(math.expm1(2.0))))  # outlier extra std ~2 m
 
     # -- components ---------------------------------------------------------
     def _sigma_acc(self, h, oh, speed, lf):
         base = self.q_c[oh.argmax(-1)]
         if self.learned and self.learn_q:
-            inp = torch.cat(([h] if self.ctx else []) + [oh, speed[:, None] / 10, lf], -1)
+            inp = torch.cat(([h] if self.motion_ctx else []) + [oh, speed[:, None] / 10, lf], -1)
             base = base + self.f_q(inp)
+        if self.q_cap:
+            return Q_CAP.to(base)[oh.argmax(-1)][:, None] * torch.sigmoid(base) + 0.02
         return Fn.softplus(base) + 0.02
 
     def _R(self, vis, score, oh):
@@ -163,127 +180,178 @@ class BeliefFilter(nn.Module):
         return torch.sigmoid(self.f_pd(torch.cat(parts, -1))[..., 0] + self.pd_c[c][:, None])
 
     # -- recursion ----------------------------------------------------------
+    def init_state(self, z0, vz0, score0, cls):
+        """Belief at a track's first detection (local frame: z0 relative to the track origin)."""
+        N = len(cls)
+        oh = Fn.one_hot(cls, 3).float()
+        Rs = self._R(torch.zeros(N, self.V), score0, oh)
+        P = torch.diag_embed(torch.cat([Rs[:, :1].expand(-1, 2), Rs[:, 1:].expand(-1, 2)], -1) ** 2)
+        h = torch.zeros(N, self.hid) if self.ctx else torch.zeros(N, 0)
+        return dict(mu=torch.cat([z0, vz0], -1), P=P, r=torch.ones(N), h=h, tau=torch.zeros(N), cls=cls, oh=oh)
+
+    def step(self, S, o, first=False):
+        """One filter step for N tracks. S: state from init_state / step. o: per-track observation of this frame:
+        dt, det [bool], z / vz (z in the track's local frame), score, origin, rad, ego, occ, ov, self,
+        and if used: ego_cs, depth (LiDAR), lanes (lane index of the log); optionally r_det, the existence
+        after a detection (default 1; the tracker passes the clutter-aware Bernoulli value).
+        first: the step at the first detection (no prediction, no survival). Returns (state, outputs)."""
+        Sp, A = self.predict(S, o, first)
+        return self.update(Sp, A, o, first)
+
+    def predict(self, S, o, first=False):
+        """Prediction half of step(): needs no detection, so a tracker can associate on its output.
+        Returns the predicted state (mu, P, tau moved) and the intermediates update() needs."""
+        mu, P, r, h, tau, oh, cls = S["mu"], S["P"], S["r"], S["h"], S["tau"], S["oh"], S["cls"]
+        N = len(cls)
+        I4 = torch.eye(4)
+        dt = o["dt"]
+        if self.lanes:
+            with torch.no_grad():
+                lf = lane_feats(mu[:, :2].detach() + o["origin"], mu[:, 2:].detach(), o["lanes"])
+        else:
+            lf = torch.zeros(N, 0)
+        if not first:
+            # ---- predict
+            Fm = I4.expand(N, 4, 4).clone(); Fm[:, 0, 2] = dt; Fm[:, 1, 3] = dt
+            G = torch.zeros(N, 4, 2)
+            G[:, 0, 0] = G[:, 1, 1] = 0.5 * dt ** 2; G[:, 2, 0] = G[:, 3, 1] = dt
+            v = mu[:, 2:]; sp = v.norm(dim=-1)
+            u = torch.where(sp[:, None] > 0.5, v / sp.clamp_min(1e-3)[:, None], torch.tensor([1.0, 0.0]))
+            Rot = _rot(u)
+            sa = self._sigma_acc(h, oh, sp, lf)                         # [N,2] (along, across)
+            Qa = Rot @ torch.diag_embed(sa ** 2) @ Rot.transpose(-1, -2)
+            a = torch.zeros(N, 2)
+            if self.learned and self.accel and self.motion_ctx:
+                a = (Rot @ (3.0 * torch.tanh(self.f_a(torch.cat([h, lf], -1))))[..., None])[..., 0]
+            mu = (Fm @ mu[..., None])[..., 0] + (G @ a[..., None])[..., 0]
+            P = Fm @ P @ Fm.transpose(-1, -2) + G @ Qa @ G.transpose(-1, -2)
+            P = 0.5 * (P + P.transpose(-1, -2))
+            tau = tau + dt
+        # ---- visibility of the predicted belief (stop-gradient geometry)
+        with torch.no_grad():
+            cpos = mu[:, :2].detach() + o["origin"]
+            if self.expect_pd or self.neg_info:
+                sp_pts, w = sigma_points(cpos, P[:, :2, :2].detach())
+            else:
+                sp_pts = cpos[:, None]
+            vis_s = visibility_b(sp_pts, o["rad"], o["ego"], o["occ"], o["ov"], o["self"])
+            if self.lidar:
+                vis_s = torch.cat([vis_s, lidar_feats(sp_pts, o["rad"], o["ego"], o["ego_cs"], o["depth"])], -1)
+            vis_m = vis_s[:, 0]
+        if not first:
+            ps = torch.sigmoid(self._logit_ps(h, vis_m, oh))
+            r_pred = ps * r
+        else:
+            r_pred = r
+        pd_s = pd_bar = None
+        if self.exist_mode == "bernoulli":
+            if self.expect_pd or self.neg_info:
+                pd_s = self._pd(vis_s, h, oh)                           # [N,5]
+                pd_bar = (pd_s * w).sum(-1) if self.expect_pd else pd_s[:, 0]
+            else:
+                pd_bar = self._pd(vis_m[:, None], h, oh)[:, 0]
+            pd_bar = pd_bar.clamp(0.0, 0.999)
+        Sp = dict(S, mu=mu, P=P, tau=tau)
+        A = dict(lf=lf, cpos=cpos, sp_pts=sp_pts, w=w if (self.expect_pd or self.neg_info) else None,
+                 vis_s=vis_s, vis_m=vis_m, r_pred=r_pred, pd_s=pd_s, pd_bar=pd_bar)
+        return Sp, A
+
+    def update(self, S, A, o, first=False):
+        """Update half of step(): detection (o['det'], o['z'], o['vz'], o['score']) or miss."""
+        mu, P, h, tau, oh, cls = S["mu"], S["P"], S["h"], S["tau"], S["oh"], S["cls"]
+        lf, cpos, sp_pts, w, vis_s, vis_m = A["lf"], A["cpos"], A["sp_pts"], A["w"], A["vis_s"], A["vis_m"]
+        r_pred, pd_s, pd_bar = A["r_pred"], A["pd_s"], A["pd_bar"]
+        N = len(cls)
+        I4 = torch.eye(4)
+        d, score = o["det"], o["score"]
+        # ---- update
+        Rs = self._R(vis_m, score, oh)
+        Rm = torch.diag_embed(torch.cat([Rs[:, :1].expand(-1, 2), Rs[:, 1:].expand(-1, 2)], -1) ** 2)
+        y = torch.cat([o["z"], o["vz"]], -1) - mu
+
+        def kf(Rx):
+            Kx = P @ torch.linalg.inv(P + Rx)
+            IK = I4 - Kx
+            return mu + (Kx @ y[..., None])[..., 0], IK @ P @ IK.transpose(-1, -2) + Kx @ Rx @ Kx.transpose(-1, -2)
+        mu_upd, P_upd = kf(Rm)
+        if self.meas == "mix":
+            c = oh.argmax(-1)
+            so2 = (Fn.softplus(self.so_c[c]) + 0.5) ** 2
+            Ro = Rm.clone(); Ro[:, 0, 0] = Ro[:, 0, 0] + so2; Ro[:, 1, 1] = Ro[:, 1, 1] + so2
+            mu_o, P_o = kf(Ro)
+            lpi = self.f_out(torch.cat([vis_m[:, :3], score[:, None], oh], -1))[:, 0] + self.po_c[c]
+            def ll(Rx):                                                   # log N(position innovation; 0, S)
+                S2 = P[:, :2, :2] + Rx[:, :2, :2]
+                d2 = y[:, :2, None]
+                return -0.5 * ((d2.transpose(-1, -2) @ torch.linalg.solve(S2, d2))[:, 0, 0] + torch.logdet(S2))
+            w_in = torch.sigmoid(Fn.logsigmoid(-lpi) + ll(Rm) - Fn.logsigmoid(lpi) - ll(Ro))   # P(inlier | y)
+            mu_m = w_in[:, None] * mu_upd + (1 - w_in)[:, None] * mu_o
+            di, do = (mu_upd - mu_m)[..., None], (mu_o - mu_m)[..., None]
+            P_upd = (w_in[:, None, None] * (P_upd + di @ di.transpose(-1, -2))
+                     + (1 - w_in)[:, None, None] * (P_o + do @ do.transpose(-1, -2)))
+            mu_upd = mu_m
+        innov = torch.where(d[:, None], y[:, :2] / 5.0, torch.zeros(N, 2))
+        # miss branch
+        mu_miss, P_miss = mu, P
+        if self.exist_mode == "bernoulli":
+            r_miss = r_pred * (1 - pd_bar) / (1 - r_pred * pd_bar).clamp_min(1e-6)
+            if self.neg_info and not first:
+                ww = w * (1 - pd_s).clamp_min(1e-4)
+                ww = ww / ww.sum(-1, keepdim=True)
+                loc = mu[:, None, :2] + (sp_pts - cpos[:, None])        # sigma points in local frame
+                m2 = (ww[..., None] * loc).sum(1)
+                # 'cov' keeps the mean, so the spread is the second moment about the old mean
+                c2 = mu[:, :2] if self.neg_mode == "cov" else m2
+                dv = loc - c2[:, None]
+                C2 = (ww[..., None, None] * dv[..., :, None] * dv[..., None, :]).sum(1)  # moment matched
+                C1 = P[:, :2, :2]
+                L1 = torch.linalg.cholesky(C1 + EPS * torch.eye(2))
+                L2 = torch.linalg.cholesky(0.5 * (C2 + C2.transpose(-1, -2)) + EPS * torch.eye(2))
+                A = L2 @ torch.linalg.inv(L1)
+                if self.neg_mode == "gate":
+                    g = torch.sigmoid((self.gate_v0 - mu[:, 2:].norm(dim=-1)) / 0.25)
+                    A = torch.eye(2) + g[:, None, None] * (A - torch.eye(2))
+                    m2 = mu[:, :2] + g[:, None] * (m2 - mu[:, :2])
+                elif self.neg_mode == "cov":
+                    m2 = mu[:, :2]
+                Tm = I4.expand(N, 4, 4).clone(); Tm[:, :2, :2] = A
+                P_miss = Tm @ P @ Tm.transpose(-1, -2)
+                mu_miss = torch.cat([m2, mu[:, 2:]], -1)
+        else:
+            r_miss = r_pred
+        mu = torch.where(d[:, None], mu_upd, mu_miss)
+        P = torch.where(d[:, None, None], P_upd, P_miss)
+        P = 0.5 * (P + P.transpose(-1, -2))
+        r = torch.where(d, o.get("r_det", torch.ones_like(r_pred)), r_miss)
+        tau = torch.where(d, torch.zeros_like(tau), tau)
+        if self.exist_mode == "decay":
+            r_out = torch.sigmoid(self.decay_a[cls] - Fn.softplus(self.decay_b[cls]) * tau)
+            r_out = torch.where(d, torch.ones_like(r_out), r_out)
+        elif self.exist_mode == "fixedT":
+            r_out = (tau <= self.fixed_T[cls]).float().clamp(0.001, 0.999)
+        else:
+            r_out = r
+        # ---- context update
+        if self.ctx:
+            inp = torch.cat([d.float()[:, None], innov, score[:, None] * d.float()[:, None],
+                             vis_m, tau[:, None] / 5.0, oh, mu[:, 2:].norm(dim=-1, keepdim=True) / 10, lf], -1)
+            h = self.gru(inp, h)
+        S = dict(mu=mu, P=P, r=r, h=h, tau=tau, cls=cls, oh=oh)
+        return S, dict(mu=mu[:, :2], cov=P[:, :2, :2] + EPS * torch.eye(2), r=r_out, pd=pd_bar)
+
     def forward(self, B):
         N, K = B["mask"].shape
-        oh = Fn.one_hot(B["cls"], 3).float()
-        z, vz, det, score = B["z_loc"], B["vz"], B["det"], B["score"]
-        mu = torch.cat([z[:, 0], vz[:, 0]], -1)                         # init at first detection
-        vis0 = torch.zeros(N, self.V)
-        lanes = B.get("lanes")
-        Rs = self._R(vis0, score[:, 0], oh)
-        P = torch.diag_embed(torch.cat([Rs[:, :1].expand(-1, 2), Rs[:, 1:].expand(-1, 2)], -1) ** 2)
-        r = torch.ones(N)
-        h = torch.zeros(N, self.hid) if self.ctx else torch.zeros(N, 0)
-        tau = torch.zeros(N)
+        S = self.init_state(B["z_loc"][:, 0], B["vz"][:, 0], B["score"][:, 0], B["cls"])
         out_mu, out_cov, out_r = [], [], []
-        I4 = torch.eye(4)
         for k in range(K):
-            dt = B["dt"][:, k]
             f = B["frame"][:, k]
-            if self.lanes:
-                with torch.no_grad():
-                    lf = lane_feats(mu[:, :2].detach() + B["origin"], mu[:, 2:].detach(), lanes)
-            else:
-                lf = torch.zeros(N, 0)
-            if k > 0:
-                # ---- predict
-                Fm = I4.expand(N, 4, 4).clone(); Fm[:, 0, 2] = dt; Fm[:, 1, 3] = dt
-                G = torch.zeros(N, 4, 2)
-                G[:, 0, 0] = G[:, 1, 1] = 0.5 * dt ** 2; G[:, 2, 0] = G[:, 3, 1] = dt
-                v = mu[:, 2:]; sp = v.norm(dim=-1)
-                u = torch.where(sp[:, None] > 0.5, v / sp.clamp_min(1e-3)[:, None], torch.tensor([1.0, 0.0]))
-                Rot = _rot(u)
-                sa = self._sigma_acc(h, oh, sp, lf)                     # [N,2] (along, across)
-                Qa = Rot @ torch.diag_embed(sa ** 2) @ Rot.transpose(-1, -2)
-                a = torch.zeros(N, 2)
-                if self.learned and self.accel and self.ctx:
-                    a = (Rot @ (3.0 * torch.tanh(self.f_a(torch.cat([h, lf], -1))))[..., None])[..., 0]
-                mu = (Fm @ mu[..., None])[..., 0] + (G @ a[..., None])[..., 0]
-                P = Fm @ P @ Fm.transpose(-1, -2) + G @ Qa @ G.transpose(-1, -2)
-                P = 0.5 * (P + P.transpose(-1, -2))
-                tau = tau + dt
-            # ---- visibility of the predicted belief (stop-gradient geometry)
-            with torch.no_grad():
-                cpos = mu[:, :2].detach() + B["origin"]
-                ego, occ, ov = B["ego"][f], B["occ"][f], B["ov"][f]
-                selfi = B["self"][:, k]
-                if self.expect_pd or self.neg_info:
-                    sp_pts, w = sigma_points(cpos, P[:, :2, :2].detach())
-                else:
-                    sp_pts = cpos[:, None]
-                vis_s = visibility_b(sp_pts, B["rad"], ego, occ, ov, selfi)
-                if self.lidar:
-                    vis_s = torch.cat([vis_s, lidar_feats(sp_pts, B["rad"], ego, B["ego_cs"][f], B["depth"][f])], -1)
-                vis_m = vis_s[:, 0]
-            if k > 0:
-                ps = torch.sigmoid(self._logit_ps(h, vis_m, oh))
-                r_pred = ps * r
-            else:
-                r_pred = r
-            # ---- update
-            d = det[:, k]
-            Rs = self._R(vis_m, score[:, k], oh)
-            Rm = torch.diag_embed(torch.cat([Rs[:, :1].expand(-1, 2), Rs[:, 1:].expand(-1, 2)], -1) ** 2)
-            y = torch.cat([z[:, k], vz[:, k]], -1) - mu
-            Sinv = torch.linalg.inv(P + Rm)
-            Kg = P @ Sinv
-            IKH = I4 - Kg
-            P_upd = IKH @ P @ IKH.transpose(-1, -2) + Kg @ Rm @ Kg.transpose(-1, -2)
-            mu_upd = mu + (Kg @ y[..., None])[..., 0]
-            innov = torch.where(d[:, None], y[:, :2] / 5.0, torch.zeros(N, 2))
-            # miss branch
-            mu_miss, P_miss = mu, P
-            if self.exist_mode == "bernoulli":
-                if self.expect_pd or self.neg_info:
-                    pd_s = self._pd(vis_s, h, oh)                       # [N,5]
-                    pd_bar = (pd_s * w).sum(-1) if self.expect_pd else pd_s[:, 0]
-                else:
-                    pd_bar = self._pd(vis_m[:, None], h, oh)[:, 0]
-                pd_bar = pd_bar.clamp(0.0, 0.999)
-                r_miss = r_pred * (1 - pd_bar) / (1 - r_pred * pd_bar).clamp_min(1e-6)
-                if self.neg_info and k > 0:
-                    ww = w * (1 - pd_s).clamp_min(1e-4)
-                    ww = ww / ww.sum(-1, keepdim=True)
-                    loc = mu[:, None, :2] + (sp_pts - cpos[:, None])    # sigma points in local frame
-                    m2 = (ww[..., None] * loc).sum(1)
-                    # 'cov' keeps the mean, so the spread is the second moment about the old mean
-                    c2 = mu[:, :2] if self.neg_mode == "cov" else m2
-                    dv = loc - c2[:, None]
-                    C2 = (ww[..., None, None] * dv[..., :, None] * dv[..., None, :]).sum(1)  # moment matched
-                    C1 = P[:, :2, :2]
-                    L1 = torch.linalg.cholesky(C1 + EPS * torch.eye(2))
-                    L2 = torch.linalg.cholesky(0.5 * (C2 + C2.transpose(-1, -2)) + EPS * torch.eye(2))
-                    A = L2 @ torch.linalg.inv(L1)
-                    if self.neg_mode == "gate":
-                        g = torch.sigmoid((self.gate_v0 - mu[:, 2:].norm(dim=-1)) / 0.25)
-                        A = torch.eye(2) + g[:, None, None] * (A - torch.eye(2))
-                        m2 = mu[:, :2] + g[:, None] * (m2 - mu[:, :2])
-                    elif self.neg_mode == "cov":
-                        m2 = mu[:, :2]
-                    Tm = I4.expand(N, 4, 4).clone(); Tm[:, :2, :2] = A
-                    P_miss = Tm @ P @ Tm.transpose(-1, -2)
-                    mu_miss = torch.cat([m2, mu[:, 2:]], -1)
-            else:
-                r_miss = r_pred
-            mu = torch.where(d[:, None], mu_upd, mu_miss)
-            P = torch.where(d[:, None, None], P_upd, P_miss)
-            P = 0.5 * (P + P.transpose(-1, -2))
-            r = torch.where(d, torch.ones_like(r_pred), r_miss)
-            tau = torch.where(d, torch.zeros_like(tau), tau)
-            if self.exist_mode == "decay":
-                c = B["cls"]
-                r_out = torch.sigmoid(self.decay_a[c] - Fn.softplus(self.decay_b[c]) * tau)
-                r_out = torch.where(d, torch.ones_like(r_out), r_out)
-            elif self.exist_mode == "fixedT":
-                r_out = (tau <= self.fixed_T[B["cls"]]).float().clamp(0.001, 0.999)
-            else:
-                r_out = r
-            # ---- context update
-            if self.ctx:
-                inp = torch.cat([d.float()[:, None], innov, score[:, k:k + 1] * d.float()[:, None],
-                                 vis_m, tau[:, None] / 5.0, oh, mu[:, 2:].norm(dim=-1, keepdim=True) / 10, lf], -1)
-                h = self.gru(inp, h)
-            out_mu.append(mu[:, :2]); out_cov.append(P[:, :2, :2] + EPS * torch.eye(2)); out_r.append(r_out)
+            o = dict(dt=B["dt"][:, k], det=B["det"][:, k], z=B["z_loc"][:, k], vz=B["vz"][:, k], score=B["score"][:, k],
+                     origin=B["origin"], rad=B["rad"], ego=B["ego"][f], occ=B["occ"][f], ov=B["ov"][f], self=B["self"][:, k],
+                     lanes=B.get("lanes"))
+            if self.lidar:
+                o.update(ego_cs=B["ego_cs"][f], depth=B["depth"][f])
+            S, out = self.step(S, o, first=(k == 0))
+            out_mu.append(out["mu"]); out_cov.append(out["cov"]); out_r.append(out["r"])
         return dict(mu=torch.stack(out_mu, 1) + B["origin"][:, None], cov=torch.stack(out_cov, 1),
                     r=torch.stack(out_r, 1).clamp(1e-4, 1 - 1e-4))
 
@@ -398,6 +466,18 @@ class MambaModel(nn.Module):
         return self.head(self.norm(x), B)
 
 
+def _bgm3(**kw):
+    from .bgm3 import BeliefFilter3        # imported lazily: bgm3 builds on this module
+    return BeliefFilter3(**kw)
+
+
+def _with(model, **attrs):
+    """Attach training options to a zoo entry (v004: beta_nll), read by train.train_model."""
+    for k, v in attrs.items():
+        setattr(model, k, v)
+    return model
+
+
 def build(name, F=14):
     zoo = {
         # classical (per-class constants fitted by gradient on the same loss)
@@ -436,5 +516,19 @@ def build(name, F=14):
         "BGM-LM-negGate": lambda: BeliefFilter(lidar=True, lanes=True, neg_mode="gate"),
         "BGM-LM-constQ":  lambda: BeliefFilter(lidar=True, lanes=True, learn_q=False),
         "BGM-LM-noAccel": lambda: BeliefFilter(lidar=True, lanes=True, accel=False),
+        "BGM-LM-motionNoCtx": lambda: BeliefFilter(lidar=True, lanes=True, motion_ctx=False),
+        "BGM-motionNoCtx": lambda: BeliefFilter(motion_ctx=False),
+        # v004 BGM-2 step 1: heavy-tailed detections (H32); base = BGM-motionNoCtx (nuScenes default after H25)
+        "BGM-robust": lambda: BeliefFilter(motion_ctx=False, meas="mix", q_cap=True),
+        "BGM-mix": lambda: BeliefFilter(motion_ctx=False, meas="mix"),
+        "BGM-qcap": lambda: BeliefFilter(motion_ctx=False, q_cap=True),
+        "BGM-robust-beta": lambda: _with(BeliefFilter(motion_ctx=False, meas="mix", q_cap=True), beta_nll=0.5),
+        # v005 BGM-3 (src/bgm/bgm3.py) and its pre-registered ablations; beta-NLL 0.5 fixed in docs/v005.md Part IV
+        "BGM3": lambda: _with(_bgm3(), beta_nll=0.5),
+        "BGM3-noS": lambda: _with(_bgm3(static_mode=False), beta_nll=0.5),
+        "BGM3-fixPi": lambda: _with(_bgm3(ctx_pi=False), beta_nll=0.5),
+        "BGM3-noPartial": lambda: _with(_bgm3(partial=False), beta_nll=0.5),
+        "BGM3-noCal": lambda: _with(_bgm3(calib=False), beta_nll=0.5),
+        "BGM-noAccel":     lambda: BeliefFilter(accel=False),
     }
     return zoo[name]()
