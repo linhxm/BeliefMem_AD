@@ -36,6 +36,9 @@ def main():
     ap.add_argument("--epochs_classical", type=int, default=4)
     ap.add_argument("--epochs_mamba", type=int, default=10)
     ap.add_argument("--threads", type=int, default=12)
+    ap.add_argument("--train_frac", type=float, default=None,
+                    help="train on a random fraction of the train scenes (data-efficiency study); the subset depends only on --subset_seed")
+    ap.add_argument("--subset_seed", type=int, default=0)
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     out = os.path.join(ROOT, "runs", a.tag); os.makedirs(out, exist_ok=True)
@@ -50,6 +53,9 @@ def main():
     split = lambda s, n, skip=0: build_nusc(s, n, skip=skip, cache_dir=cache, city=a.city if s == "train" else None)
     assert not a.dev_first or a.dev_logs, "--dev_first needs --dev_logs"
     tr = split("train", a.train_logs, a.dev_logs if a.dev_first else 0)
+    if a.train_frac:                    # scene order follows time and place: draw the subset at random
+        keep = np.sort(np.random.default_rng(a.subset_seed).permutation(len(tr))[:max(1, round(a.train_frac * len(tr)))])
+        tr = [tr[i] for i in keep]
     if a.dev_logs:
         assert a.train_logs, "--dev_logs needs --train_logs"
         va = split("train", a.dev_logs, 0 if a.dev_first else a.train_logs)
