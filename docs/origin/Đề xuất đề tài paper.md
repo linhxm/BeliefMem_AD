@@ -1,13 +1,12 @@
 ---
 tags: [research, de-tai, tu-lai, agent, quantum]
 status: draft
-checked: 2026-12-12
 version: 2
 ---
 
-# Đề xuất đề tài paper (12-2026), bản 2
+# Đề xuất đề tài paper, bản 2
 
-Bản 2 (12/12/2026) thay đổi so với bản 1:
+Bản 2 thay đổi so với bản 1:
 - **Đề tài A đổi sang tự lái**, theo yêu cầu.
 - Đã đọc kỹ các paper cạnh tranh trực tiếp. Hai đề tài phải định hướng lại vì đã có người làm phần cốt lõi:
   - C: có LuWu, GUOQ, QCPT;
@@ -28,7 +27,7 @@ Mỗi đề tài được viết theo cùng một khung: Khoảng trống → C�
 | | **A. Tự lái** | **B. Agent/LLM** | **C. Lượng tử** |
 |---|---|---|---|
 | Tên làm việc | **Biết lúc nào nên quên**: nhớ vật thể bị che có hiệu chỉnh bất định | **OracleGap**: code "đã kiểm chứng" sai bao nhiêu? | **Routing-aware ZX**: lợi ích ZX có còn sau khi lên chip? |
-| Paper gần nhất | BeyondSight (ECCV 2026) | Rajan 2026; IBM *Compare by Tokens* | LuWu (12/2026), GUOQ, QCPT |
+| Paper gần nhất | BeyondSight (ECCV 2026) | Rajan 2026; IBM *Compare by Tokens* | LuWu (2026), GUOQ, QCPT |
 | Họ chưa làm | Bất định, quên có hiệu chỉnh, bản đồ, Argoverse 2; FDR 85–98% | Bài toán **tối ưu tốc độ**; đo trên input giữ riêng; oracle đồng tiến hóa | **Không xét phần cứng** (tác giả tự nhận) |
 | Pilot | Bộ nhớ vận tốc không đổi cho ô tô: 95% → 38% → 2% sau 1–2 s / 2–3 s / >3 s | Oracle 1 input chấp nhận nhầm **77%** biến thể sai | PyZX: T-count −34%, nhưng cổng 2 qubit **+64% → +81%** sau routing |
 | Máy cần | CPU cho phần 1, GPU cho phần 2 | CPU + API LLM (ước lượng $10–30) | Chỉ CPU |
@@ -204,7 +203,7 @@ Hướng của bản 1 ("agent sửa theo cửa sổ + kiểm cục bộ") khôn
 - **QCPT** (Bartkiewicz & Tulewicz, 2606.31791) [Đọc]:
   - Đã **kiểm từng phép thay thế** theo ngữ cảnh.
   - Thử cả tìm kiếm bằng LLM: **không giảm thêm cổng nào trên 9/9 mạch, chậm hơn 45 lần**.
-- **LuWu** (Tsinghua, 2612.04231, 2/12/2026) [Đọc]:
+- **LuWu** (Tsinghua, 2612.04231) [Đọc]:
   - LLM agent tiến hóa *offline* một bộ tối ưu ZX tất định, gồm 17 luật.
   - Trên 131 mạch chưa thấy: T −57%, 2Q −28%.
   - Có code.
