@@ -1,13 +1,14 @@
-"""Memory models. Every model maps one log batch to, for each track and step k of
-its aligned window:  mu [N,K,2] (position), cov [N,K,2,2], r [N,K] (P(exist)).
+"""Memory models. Every model maps one batch of tracks to, for each track and step k of its window:
+mu [N,K,2] (position), cov [N,K,2,2], r [N,K] (P(exist)).
 
 Families
-  * Bayes-structured (class BeliefFilter): one Kalman/Bernoulli recursion whose
-    components are switched by flags. Classical baselines are this recursion with
-    per-class constant parameters; BGM (proposed) makes the components learned
-    functions of a context state h and of visibility evaluated at sigma points.
-  * Deep sequence models (GRU / Transformer / Mamba-style S6): read the shared
-    CV-anchored feature sequence X and emit a Gaussian + existence logit.
+  * BeliefFilter: a single-regime Kalman / Bernoulli recursion whose components are switched by flags.
+    Classical baselines are this recursion with per-class constants (fitted on the same loss); the
+    single-regime learned BGM makes them functions of a context h and of visibility at sigma points.
+  * BeliefMem (beliefmem.py, the proposed model): Bernoulli existence + context-dependent IMM over standing /
+    cruising / manoeuvring regimes; its classical counterpart (IMM-Bern) has per-class constants only.
+  * Deep sequence models (GRU / Transformer / Mamba-style S6): read the shared CV-anchored feature
+    sequence X and emit a Gaussian + existence logit.
 """
 import math
 import torch
@@ -15,7 +16,6 @@ import torch.nn as nn
 import torch.nn.functional as Fn
 
 from .geometry import ROI, N_RAYS
-from .features_v2 import lidar_feats, lane_feats, LIDAR_DIM, LANE_DIM
 
 EPS = 1e-4
 Q_CAP = torch.tensor([3.0, 1.5, 3.0])    # v004 q_cap: physical bound on sigma_acc per class (m/s^2)
@@ -79,27 +79,24 @@ class BeliefFilter(nn.Module):
       pd_vis    : learned P_D sees visibility features (else only h, cls)
       expect_pd : average P_D over sigma points (else evaluate at the mean)
       neg_info  : on a miss, re-weight the position belief by (1 - P_D) (Bayes)
-      exist_mode: 'bernoulli' | 'decay' | 'fixedT'
-      lidar     : (v002) visibility also carries LiDAR free / occluded / hit fractions
-      lanes     : (v002) lane context (offset, heading agreement, curvature, intersection)
-                  conditions the maneuver mean and the process noise
-      neg_mode  : (v002) how negative information enters the position belief on a miss
+      exist_mode: 'bernoulli' | 'decay'
+      neg_mode  : how negative information enters the position belief on a miss
                   'full' : mean and covariance moment-matched to the re-weighted sigma points
                   'cov'  : mean kept; covariance = second moment of the re-weighted points about it
                   'gate' : 'full' scaled by g = sigmoid((gate_v0 - speed) / 0.25), slow objects only
-      learn_q   : (v002) process noise has a learned residual (else per-class constants only)
-      motion_ctx: (v002) the motion model (process noise, maneuver) reads the context h; if False,
-                  h only drives existence / P_D / P_S and motion uses class, speed and lanes
-      meas      : (v004) 'gauss' or 'mix': the detection is an inlier (noise R) or, with probability
+      learn_q   : process noise has a learned residual (else per-class constants only)
+      motion_ctx: the motion model (process noise, maneuver) reads the context h; if False,
+                  h only drives existence / P_D / P_S and motion uses class and speed
+      meas      : 'gauss' or 'mix': the detection is an inlier (noise R) or, with probability
                   pi(vis, score, class), an outlier (R plus a learned wide position term); the update is the
                   two-component Gaussian-sum update collapsed by moment matching. Real detection errors are
                   heavy-tailed (CenterPoint: excess kurtosis 9.9) and a single Gaussian absorbs them into Q.
-      q_cap     : (v004) sigma_acc = cap_class * sigmoid(.) with physical caps (vehicle 3, pedestrian 1.5,
+      q_cap     : sigma_acc = cap_class * sigmoid(.) with physical caps (vehicle 3, pedestrian 1.5,
                   two-wheeler 3 m/s^2) instead of an unbounded softplus
     """
 
     def __init__(self, learned=True, ctx=True, accel=True, pd_mode="learned", pd_vis=True,
-                 expect_pd=True, neg_info=True, exist_mode="bernoulli", hid=32, lidar=False, lanes=False,
+                 expect_pd=True, neg_info=True, exist_mode="bernoulli", hid=32,
                  neg_mode="full", learn_q=True, gate_v0=1.0, motion_ctx=True, meas="gauss", q_cap=False):
         super().__init__()
         self.learned, self.ctx, self.accel = learned, ctx, accel
@@ -108,8 +105,7 @@ class BeliefFilter(nn.Module):
         self.motion_ctx = motion_ctx and ctx
         self.meas, self.q_cap = meas, q_cap
         self.exist_mode, self.hid = exist_mode, hid
-        self.lidar, self.lanes = lidar, lanes
-        V = 3 + (LIDAR_DIM if lidar else 0); LN = LANE_DIM if lanes else 0
+        V, LN = 3, 0                                                    # visibility features; no lane features
         self.V, self.LN = V, LN
         C = 3
         # per-class constants (used by classical variants and as residual priors)
@@ -119,7 +115,6 @@ class BeliefFilter(nn.Module):
         self.ps_c = nn.Parameter(torch.full((C,), 5.0))
         self.pd_c = nn.Parameter(torch.full((C,), 0.0))
         self.decay_a = nn.Parameter(torch.full((C,), 4.0)); self.decay_b = nn.Parameter(torch.full((C,), 1.0))
-        self.fixed_T = torch.tensor([1.0, 1.0, 1.0])                  # set from train data for 'fixedT'
         if ctx:
             self.gru = nn.GRUCell(9 + V + LN, hid)
         hd = hid if ctx else 0
@@ -168,8 +163,6 @@ class BeliefFilter(nn.Module):
             return torch.sigmoid(self.pd_c[c])[:, None].expand(vis.shape[:2])
         if self.pd_mode == "analytic":
             return torch.sigmoid(self.pd_c[c])[:, None] * (1 - vis[..., 1]) * vis[..., 2]
-        if self.pd_mode == "analytic_lidar":   # EPoD-style with LiDAR: visible unless the rays are blocked
-            return torch.sigmoid(self.pd_c[c])[:, None] * (1 - vis[..., 4]) * vis[..., 2]
         S = vis.shape[1]
         parts = []
         if self.pd_vis:
@@ -191,9 +184,8 @@ class BeliefFilter(nn.Module):
 
     def step(self, S, o, first=False):
         """One filter step for N tracks. S: state from init_state / step. o: per-track observation of this frame:
-        dt, det [bool], z / vz (z in the track's local frame), score, origin, rad, ego, occ, ov, self,
-        and if used: ego_cs, depth (LiDAR), lanes (lane index of the log); optionally r_det, the existence
-        after a detection (default 1; the tracker passes the clutter-aware Bernoulli value).
+        dt, det [bool], z / vz (z in the track's local frame), score, origin, rad, ego, occ, ov, self;
+        optionally r_det, the existence after a detection (default 1).
         first: the step at the first detection (no prediction, no survival). Returns (state, outputs)."""
         Sp, A = self.predict(S, o, first)
         return self.update(Sp, A, o, first)
@@ -205,11 +197,7 @@ class BeliefFilter(nn.Module):
         N = len(cls)
         I4 = torch.eye(4)
         dt = o["dt"]
-        if self.lanes:
-            with torch.no_grad():
-                lf = lane_feats(mu[:, :2].detach() + o["origin"], mu[:, 2:].detach(), o["lanes"])
-        else:
-            lf = torch.zeros(N, 0)
+        lf = torch.zeros(N, 0)                                          # (no lane features)
         if not first:
             # ---- predict
             Fm = I4.expand(N, 4, 4).clone(); Fm[:, 0, 2] = dt; Fm[:, 1, 3] = dt
@@ -235,8 +223,6 @@ class BeliefFilter(nn.Module):
             else:
                 sp_pts = cpos[:, None]
             vis_s = visibility_b(sp_pts, o["rad"], o["ego"], o["occ"], o["ov"], o["self"])
-            if self.lidar:
-                vis_s = torch.cat([vis_s, lidar_feats(sp_pts, o["rad"], o["ego"], o["ego_cs"], o["depth"])], -1)
             vis_m = vis_s[:, 0]
         if not first:
             ps = torch.sigmoid(self._logit_ps(h, vis_m, oh))
@@ -327,8 +313,6 @@ class BeliefFilter(nn.Module):
         if self.exist_mode == "decay":
             r_out = torch.sigmoid(self.decay_a[cls] - Fn.softplus(self.decay_b[cls]) * tau)
             r_out = torch.where(d, torch.ones_like(r_out), r_out)
-        elif self.exist_mode == "fixedT":
-            r_out = (tau <= self.fixed_T[cls]).float().clamp(0.001, 0.999)
         else:
             r_out = r
         # ---- context update
@@ -346,10 +330,7 @@ class BeliefFilter(nn.Module):
         for k in range(K):
             f = B["frame"][:, k]
             o = dict(dt=B["dt"][:, k], det=B["det"][:, k], z=B["z_loc"][:, k], vz=B["vz"][:, k], score=B["score"][:, k],
-                     origin=B["origin"], rad=B["rad"], ego=B["ego"][f], occ=B["occ"][f], ov=B["ov"][f], self=B["self"][:, k],
-                     lanes=B.get("lanes"))
-            if self.lidar:
-                o.update(ego_cs=B["ego_cs"][f], depth=B["depth"][f])
+                     origin=B["origin"], rad=B["rad"], ego=B["ego"][f], occ=B["occ"][f], ov=B["ov"][f], self=B["self"][:, k])
             S, out = self.step(S, o, first=(k == 0))
             out_mu.append(out["mu"]); out_cov.append(out["cov"]); out_r.append(out["r"])
         return dict(mu=torch.stack(out_mu, 1) + B["origin"][:, None], cov=torch.stack(out_cov, 1),
@@ -372,33 +353,18 @@ class _Head(nn.Module):
         return dict(mu=mu, cov=cov, r=torch.sigmoid(o[..., 5]).clamp(1e-4, 1 - 1e-4))
 
 
-def purify(B):
-    """'Pure memory' inputs: no constant-velocity extrapolation is handed to the model.
-    The anchor becomes the last detected position (hold) and the remembered velocity is
-    only shown on detection frames, so extrapolation must happen inside the model."""
-    X = B["X"].clone()
-    last_v = X[..., 1:3] * 10.0; tau = X[..., 3:4] * 5.0
-    hold = B["anchor"] - last_v * tau
-    X[..., 1:3] = X[..., 1:3] * X[..., :1]
-    X[..., 4:5] = X[..., 4:5] * X[..., :1]
-    return dict(B, X=X, anchor=hold)
-
-
 class GRUModel(nn.Module):
-    def __init__(self, F=14, d=64, pure=False):
+    def __init__(self, F=14, d=64):
         super().__init__()
-        self.pure = pure
         self.inp = nn.Linear(F, d); self.rnn = nn.GRU(d, d, num_layers=2, batch_first=True); self.head = _Head(d)
 
     def forward(self, B):
-        B = purify(B) if self.pure else B
         return self.head(self.rnn(Fn.silu(self.inp(B["X"])))[0], B)
 
 
 class TransformerModel(nn.Module):
-    def __init__(self, F=14, d=64, layers=2, heads=4, kmax=512, pure=False):
+    def __init__(self, F=14, d=64, layers=2, heads=4, kmax=512):
         super().__init__()
-        self.pure = pure
         self.inp = nn.Linear(F, d)
         pe = torch.zeros(kmax, d); pos = torch.arange(kmax)[:, None]
         div = torch.exp(torch.arange(0, d, 2) * (-math.log(10000.0) / d))
@@ -409,7 +375,6 @@ class TransformerModel(nn.Module):
         self.head = _Head(d)
 
     def forward(self, B):
-        B = purify(B) if self.pure else B
         K = B["X"].shape[1]
         x = self.inp(B["X"]) + self.pe[:K]
         mask = torch.triu(torch.full((K, K), float("-inf")), 1)
@@ -452,23 +417,21 @@ class S6Block(nn.Module):
 
 
 class MambaModel(nn.Module):
-    def __init__(self, F=14, d=64, layers=2, pure=False):
+    def __init__(self, F=14, d=64, layers=2):
         super().__init__()
-        self.pure = pure
         self.inp = nn.Linear(F, d); self.blocks = nn.ModuleList([S6Block(d) for _ in range(layers)])
         self.norm = nn.LayerNorm(d); self.head = _Head(d)
 
     def forward(self, B):
-        B = purify(B) if self.pure else B
         x = self.inp(B["X"])
         for b in self.blocks:
             x = b(x)
         return self.head(self.norm(x), B)
 
 
-def _bgm3(**kw):
-    from .bgm3 import BeliefFilter3        # imported lazily: bgm3 builds on this module
-    return BeliefFilter3(**kw)
+def _beliefmem(**kw):
+    from .beliefmem import BeliefMem       # imported lazily: beliefmem builds on this module
+    return BeliefMem(**kw)
 
 
 def _with(model, **attrs):
@@ -479,56 +442,27 @@ def _with(model, **attrs):
 
 
 def build(name, F=14):
+    """The models of the paper experiments."""
     zoo = {
-        # classical (per-class constants fitted by gradient on the same loss)
-        "KF-T":        lambda: BeliefFilter(learned=False, ctx=False, exist_mode="fixedT", pd_mode="const", expect_pd=False, neg_info=False),
+        # classical baselines (per-class constants fitted by gradient on the same loss)
         "KF-Decay":    lambda: BeliefFilter(learned=False, ctx=False, exist_mode="decay", pd_mode="const", expect_pd=False, neg_info=False),
         "BF-Const":    lambda: BeliefFilter(learned=False, ctx=False, pd_mode="const", expect_pd=False, neg_info=False),
         "BF-Vis":      lambda: BeliefFilter(learned=False, ctx=False, pd_mode="analytic", expect_pd=True, neg_info=False),
+        "IMM-Bern":    lambda: _with(_beliefmem(learned=False), beta_nll=0.5),
         # deep sequence models
         "GRU":         lambda: GRUModel(F=F),
         "Transformer": lambda: TransformerModel(F=F),
         "Mamba":       lambda: MambaModel(F=F),
-        "GRU-pure":    lambda: GRUModel(F=F, pure=True),
-        "Transformer-pure": lambda: TransformerModel(F=F, pure=True),
-        "Mamba-pure":  lambda: MambaModel(F=F, pure=True),
-        # proposed + ablations
+        # single-regime learned Bayesian memory: the v001 design and the best v004 variant
         "BGM":         lambda: BeliefFilter(),
-        "BGM-noNeg":   lambda: BeliefFilter(neg_info=False),
-        "BGM-meanPD":  lambda: BeliefFilter(expect_pd=False, neg_info=False),
-        "BGM-noVisPD": lambda: BeliefFilter(pd_vis=False, neg_info=False),
-        "BGM-noCtx":   lambda: BeliefFilter(ctx=False, accel=False),
-        "BGM-Decay":   lambda: BeliefFilter(exist_mode="decay", neg_info=False, pd_mode="const", expect_pd=False),
-        # v002: LiDAR evidence (L) and lane context (M)
-        "BF-VisL":     lambda: BeliefFilter(learned=False, ctx=False, pd_mode="analytic_lidar", lidar=True,
-                                            expect_pd=True, neg_info=False),
-        "BGM-L":       lambda: BeliefFilter(lidar=True),
-        "BGM-M":       lambda: BeliefFilter(lanes=True),
-        "BGM-LM":      lambda: BeliefFilter(lidar=True, lanes=True),
-        "BGM-LM-noNeg":   lambda: BeliefFilter(lidar=True, lanes=True, neg_info=False),
-        "BGM-LM-meanPD":  lambda: BeliefFilter(lidar=True, lanes=True, expect_pd=False, neg_info=False),
-        "BGM-LM-noVisPD": lambda: BeliefFilter(lidar=True, lanes=True, pd_vis=False, neg_info=False),
-        "BGM-LM-Decay":   lambda: BeliefFilter(lidar=True, lanes=True, exist_mode="decay", neg_info=False,
-                                               pd_mode="const", expect_pd=False),
-        "BGM-LM-noCtx":   lambda: BeliefFilter(lidar=True, lanes=True, ctx=False, accel=False),
-        # v002: forms of negative information, and the learned-noise / learned-maneuver split
-        "BGM-LM-negCov":  lambda: BeliefFilter(lidar=True, lanes=True, neg_mode="cov"),
-        "BGM-LM-negGate": lambda: BeliefFilter(lidar=True, lanes=True, neg_mode="gate"),
-        "BGM-LM-constQ":  lambda: BeliefFilter(lidar=True, lanes=True, learn_q=False),
-        "BGM-LM-noAccel": lambda: BeliefFilter(lidar=True, lanes=True, accel=False),
-        "BGM-LM-motionNoCtx": lambda: BeliefFilter(lidar=True, lanes=True, motion_ctx=False),
-        "BGM-motionNoCtx": lambda: BeliefFilter(motion_ctx=False),
-        # v004 BGM-2 step 1: heavy-tailed detections (H32); base = BGM-motionNoCtx (nuScenes default after H25)
-        "BGM-robust": lambda: BeliefFilter(motion_ctx=False, meas="mix", q_cap=True),
-        "BGM-mix": lambda: BeliefFilter(motion_ctx=False, meas="mix"),
-        "BGM-qcap": lambda: BeliefFilter(motion_ctx=False, q_cap=True),
         "BGM-robust-beta": lambda: _with(BeliefFilter(motion_ctx=False, meas="mix", q_cap=True), beta_nll=0.5),
-        # v005 BGM-3 (src/bgm/bgm3.py) and its pre-registered ablations; beta-NLL 0.5 fixed in docs/v005.md Part IV
-        "BGM3": lambda: _with(_bgm3(), beta_nll=0.5),
-        "BGM3-noS": lambda: _with(_bgm3(static_mode=False), beta_nll=0.5),
-        "BGM3-fixPi": lambda: _with(_bgm3(ctx_pi=False), beta_nll=0.5),
-        "BGM3-noPartial": lambda: _with(_bgm3(partial=False), beta_nll=0.5),
-        "BGM3-noCal": lambda: _with(_bgm3(calib=False), beta_nll=0.5),
-        "BGM-noAccel":     lambda: BeliefFilter(accel=False),
+        # proposed (BeliefMem) and ablations; beta-NLL 0.5
+        "BeliefMem":      lambda: _with(_beliefmem(), beta_nll=0.5),
+        "BeliefMem-noS":    lambda: _with(_beliefmem(static_mode=False), beta_nll=0.5),
+        "BeliefMem-C":      lambda: _with(_beliefmem(static_mode=False, maneuver_mode=False), beta_nll=0.5),
+        "BeliefMem-fixPi":  lambda: _with(_beliefmem(ctx_pi=False), beta_nll=0.5),
+        "BeliefMem-noPartial": lambda: _with(_beliefmem(partial=False), beta_nll=0.5),
+        "BeliefMem-noCal":  lambda: _with(_beliefmem(calib=False), beta_nll=0.5),
+        "BGM-robust-beta-noNeg": lambda: _with(BeliefFilter(motion_ctx=False, meas="mix", q_cap=True, neg_info=False), beta_nll=0.5),
     }
     return zoo[name]()

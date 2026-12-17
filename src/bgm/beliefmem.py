@@ -1,4 +1,4 @@
-"""BGM-3 (v005): Bernoulli existence + interacting-multiple-model Gaussian memory with three motion regimes.
+"""BeliefMem: Bernoulli existence + interacting-multiple-model Gaussian memory with three motion regimes.
 
 Designed from the nuScenes analysis of docs/v005.md (Part I) and fixed before any run (Part IV):
   * regimes S (standing: v = 0), C (cruising: constant velocity, low process noise), K (manoeuvring: constant
@@ -13,6 +13,10 @@ Designed from the nuScenes analysis of docs/v005.md (Part I) and fixed before an
   * process noise is capped per regime and class (v004: unbounded learned noise runs away under NLL);
   * existence is BGM's Bernoulli filter with learned P_S and visibility-dependent P_D (no negative information:
     v004 F3); output = mixture of the regime Gaussians, each covariance rescaled by a learned calibration term.
+Options (paper ablations / baseline): static_mode / maneuver_mode switch regimes S / K off; ctx_pi=False uses
+a per-class constant transition matrix; partial=False drops the partial-view cues of R; calib=False drops the
+output calibration; learned=False is the classical IMM-Bernoulli filter (IMM-Bern): same regimes and updates,
+but every learned function is replaced by its per-class constant (no context, no visibility-dependent P_D).
 Interface as models.BeliefFilter: forward(B) -> dict(mu, cov, r, mix_pi, mix_mu, mix_cov).
 """
 import math
@@ -39,14 +43,16 @@ def gauss_logpdf(y, S):
     return -0.5 * ((y[..., None, :] @ sol)[..., 0, 0] + torch.logdet(S) + d * LOG2PI)
 
 
-class BeliefFilter3(nn.Module):
+class BeliefMem(nn.Module):
     exist_mode = "bernoulli"
-    lidar = False
-
-    def __init__(self, hid=32, static_mode=True, ctx_pi=True, partial=True, calib=True):
+    def __init__(self, hid=32, static_mode=True, ctx_pi=True, partial=True, calib=True, maneuver_mode=True, learned=True):
         super().__init__()
         C = 3
+        if not learned:
+            ctx_pi, partial, calib = False, False, False
         self.hid, self.static_mode, self.ctx_pi, self.partial, self.calib = hid, static_mode, ctx_pi, partial, calib
+        self.maneuver_mode, self.learned = maneuver_mode, learned
+        self.off = ([0] if not static_mode else []) + ([2] if not maneuver_mode else [])   # regimes switched off
         self.gru = nn.GRUCell(1 + 2 + 1 + 3 + 1 + 3 + 1 + 1 + 3, hid)
         # regimes
         self.pi_bias = nn.Parameter(4.0 * torch.eye(3).repeat(C, 1, 1))          # [class, from, to]
@@ -66,22 +72,27 @@ class BeliefFilter3(nn.Module):
         # output calibration per regime
         if calib:
             self.f_cal = mlp(1 + 3 + 1, 16, 3, bias_init=0.0)
+        if not learned:
+            self.pi0_c = nn.Parameter(torch.zeros(C, 3))                         # constant initial regime prior
 
     # ------------------------------------------------------------------ pieces
     def _mask_s(self, logit_or_p, is_prob):
-        if self.static_mode:
+        """Switch off the disabled regimes (last axis = regime)."""
+        if not self.off:
             return logit_or_p
         x = logit_or_p.clone()
         if is_prob:
-            x[..., 0] = 0.0
+            x[..., self.off] = 0.0
             return x / x.sum(-1, keepdim=True).clamp_min(1e-9)
-        x[..., 0] = -1e9
+        x[..., self.off] = -1e9
         return x
 
     def _R(self, vis, score, oh, size_ratio, speed):
         c = oh.argmax(-1)
-        inp = [vis[:, :3], score[:, None], oh] + ([size_ratio[:, None] - 1.0, speed[:, None] / 10] if self.partial else [])
-        b = self.f_r(torch.cat(inp, -1)) + torch.stack([self.rp_c[c], self.rv_c[c]], -1)
+        b = torch.stack([self.rp_c[c], self.rv_c[c]], -1)
+        if self.learned:
+            inp = [vis[:, :3], score[:, None], oh] + ([size_ratio[:, None] - 1.0, speed[:, None] / 10] if self.partial else [])
+            b = b + self.f_r(torch.cat(inp, -1))
         return Fn.softplus(b) + 0.03                                           # [N, 2] std (position, velocity)
 
     def init_state(self, z0, vz0, score0, cls, zrad0=None, rad=None):
@@ -93,8 +104,11 @@ class BeliefFilter3(nn.Module):
         mu = torch.stack([torch.cat([z0, torch.zeros_like(vz0)], -1), torch.cat([z0, vz0], -1), torch.cat([z0, vz0], -1)], 1)
         P = Pd[:, None].repeat(1, 3, 1, 1)
         P[:, 0, 2:, :] = 0; P[:, 0, :, 2:] = 0; P[:, 0, 2, 2] = P[:, 0, 3, 3] = 1e-4
-        pi = torch.softmax(self.f_pi0(torch.cat([torch.log1p(vz0.norm(dim=-1))[:, None], score0[:, None], oh,
-                                                 (rad if rad is not None else torch.ones(N))[:, None] / 3], -1)), -1)
+        if self.learned:
+            pi = torch.softmax(self.f_pi0(torch.cat([torch.log1p(vz0.norm(dim=-1))[:, None], score0[:, None], oh,
+                                                     (rad if rad is not None else torch.ones(N))[:, None] / 3], -1)), -1)
+        else:
+            pi = torch.softmax(self.pi0_c[oh.argmax(-1)], -1)
         pi = self._mask_s(pi, True)
         return dict(mu=mu, P=P, pi=pi, r=torch.ones(N), h=torch.zeros(N, self.hid), tau=torch.zeros(N),
                     cls=cls, oh=oh, vis=torch.zeros(N, 3))
@@ -126,7 +140,7 @@ class BeliefFilter3(nn.Module):
             P0[:, 0, 2:, :] = 0.0; P0[:, 0, :, 2:] = 0.0; P0[:, 0, 2, 2] = P0[:, 0, 3, 3] = 1e-4
             # ---- regime-wise motion
             spd = mu0[:, 1, 2:].norm(dim=-1)
-            q = self.q_c[c] + self.f_q(torch.cat([h, oh, spd[:, None] / 10], -1))
+            q = self.q_c[c] + (self.f_q(torch.cat([h, oh, spd[:, None] / 10], -1)) if self.learned else 0.0)
             sS = CAP_S * torch.sigmoid(q[:, 0]) + 0.01
             sC = CAP_C.to(q)[c] * torch.sigmoid(q[:, 1]) + 0.02
             sK = CAP_K.to(q)[c] * torch.sigmoid(q[:, 2]) + 0.02
@@ -149,9 +163,13 @@ class BeliefFilter3(nn.Module):
             sp_pts, wsp = sigma_points(cpos, C2.detach())
             vis_s = visibility_b(sp_pts, o["rad"], o["ego"], o["occ"], o["ov"], o["self"])
             vis_m = vis_s[:, 0]
-        r_pred = r if first else torch.sigmoid(self.ps_c[c] + self.f_ps(torch.cat([h, vis_m, oh], -1))[:, 0]) * r
-        pd_s = torch.sigmoid(self.f_pd(torch.cat([vis_s, h[:, None].expand(-1, 5, -1), oh[:, None].expand(-1, 5, -1)], -1))[..., 0]
-                             + self.pd_c[c][:, None])
+        if self.learned:
+            r_pred = r if first else torch.sigmoid(self.ps_c[c] + self.f_ps(torch.cat([h, vis_m, oh], -1))[:, 0]) * r
+            pd_s = torch.sigmoid(self.f_pd(torch.cat([vis_s, h[:, None].expand(-1, 5, -1), oh[:, None].expand(-1, 5, -1)], -1))[..., 0]
+                                 + self.pd_c[c][:, None])
+        else:                                                                     # classical: constant P_S, P_D
+            r_pred = r if first else torch.sigmoid(self.ps_c[c]) * r
+            pd_s = torch.sigmoid(self.pd_c[c])[:, None].expand(-1, 5)
         pd_bar = (pd_s * wsp).sum(-1).clamp(0.0, 0.999)
         return dict(S, mu=mu, P=P, pi=pi, tau=tau), dict(vis_m=vis_m, r_pred=r_pred, pd_bar=pd_bar)
 
@@ -189,9 +207,7 @@ class BeliefFilter3(nn.Module):
         llS = gauss_logpdf(yS, SS) + gauss_logpdf(vz, sv2[:, None, None] * torch.eye(2))
         mu_u = torch.stack([muS] + mus, 1); P_u = torch.stack([PS] + Ps, 1)
         ll = torch.stack([llS] + lls, 1)
-        lp = torch.log(pi.clamp_min(1e-9)) + ll
-        if not self.static_mode:
-            lp = lp.clone(); lp[:, 0] = -1e9
+        lp = self._mask_s(torch.log(pi.clamp_min(1e-9)) + ll, False)
         pi_u = torch.softmax(lp, -1)
         if first:
             pi_u = pi                                                             # the prior already saw this detection
@@ -209,7 +225,8 @@ class BeliefFilter3(nn.Module):
         df = d.float()[:, None]
         inp = torch.cat([df, innov, score[:, None] * df, vis_m, tau[:, None] / 5.0, oh,
                          (vspeed[:, None] / 10) * df, ratio[:, None] * df, pi], -1)
-        h = self.gru(inp, h)
+        if self.learned:
+            h = self.gru(inp, h)
         # ---- outputs: regime mixture with calibrated covariances
         cov = P[..., :2, :2]
         if self.calib:

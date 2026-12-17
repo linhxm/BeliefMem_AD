@@ -1,7 +1,7 @@
-# Pilot cho 3 đề tài paper (12-2026)
+# Pilot cho 3 đề tài paper
 
 Mục đích: kiểm nhanh xem giả thuyết của mỗi đề tài có tín hiệu thật hay không, trước khi đầu tư nhiều tháng.
-Đề cương đầy đủ nằm ở [[Đề xuất đề tài paper (12-2026)]].
+Đề cương đầy đủ nằm ở [[Đề xuất đề tài paper]].
 
 | File | Đề tài | Chạy mất | Kết quả lưu ở |
 |---|---|---|---|

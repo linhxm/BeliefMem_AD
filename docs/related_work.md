@@ -1,8 +1,8 @@
 # Tổng quan tài liệu (đợt 2)  · BeliefMem_AD
 
-> **Ghi chú đánh số (13/12/2026):** tài liệu này viết trước khi gộp phiên bản. Phần gọi là "v002" bên dưới đã được làm thành **giai đoạn 2 của v001** (LiDAR + làn đường; kết quả ở `v001.md` §7). Các mục "v003"/"v004" nay là **v003**/**v004** theo lộ trình mới ở `v001.md` §11, trong đó v002 mới gồm: thông tin âm có cổng theo tốc độ, thêm LiDAR, liên kết Hungarian và AMOTA/HOTA.
+> **Ghi chú đánh số:** tài liệu này viết trước khi gộp phiên bản. Phần gọi là "v002" bên dưới đã được làm thành **giai đoạn 2 của v001** (LiDAR + làn đường; kết quả ở `v001.md` §7). Các mục "v003"/"v004" nay là **v003**/**v004** theo lộ trình mới ở `v001.md` §11, trong đó v002 mới gồm: thông tin âm có cổng theo tốc độ, thêm LiDAR, liên kết Hungarian và AMOTA/HOTA.
 
-Cập nhật 12/12/2026, trong lúc v001 đang chạy.
+Viết trong lúc v001 đang chạy.
 
 Ký hiệu nguồn:
 - **●**: đã đọc trang paper.

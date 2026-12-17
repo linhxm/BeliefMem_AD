@@ -36,10 +36,7 @@ def make_batch(L, idx=None):
         X=tt(g(L["X"]).astype(np.float32) * mask[..., None]), anchor=tt(g(L["anchor"])), self=tt(g(L["self_slot"]), torch.long),
         rad=tt(L["rad"][idx]), cls=tt(L["cls"][idx], torch.long), rng=tt(g(L["rng"])), tau=tt(tau),
         pts=tt(g(L["pts"])), ego=tt(L["ego"]), occ=tt(L["occ"]), ov=tt(L["occ_valid"], torch.bool),
-        zrad=tt(g(L["zrad"]) if "zrad" in L else np.broadcast_to(L["rad"][idx][:, None], (N, K))),
-        **({"depth": tt(L["depth"].astype(np.float32)), "ego_cs": tt(L["ego_cs"]),
-            "lanes": None if L.get("lanes") is None else {k: tt(v) for k, v in L["lanes"].items()}}
-           if "depth" in L else {}))
+        zrad=tt(g(L["zrad"])))
 
 
 def gauss_nll(mu, cov, y):
@@ -89,36 +86,11 @@ def chunks(L, max_tracks):
         yield order[i:i + max_tracks]
 
 
-def fit_fixed_T(logs):
-    """Per class, the time-since-detection threshold that maximises balanced accuracy
-    between 'still exists' and 'gone' frames on the training logs."""
-    recs = {c: ([], []) for c in range(3)}
-    for L in logs:
-        B = make_batch(L)
-        miss = B["mask"] & ~B["det"]
-        for c in range(3):
-            sel = miss & (B["cls"][:, None] == c)
-            recs[c][0].append(B["tau"][sel].numpy()); recs[c][1].append(B["exist"][sel].numpy())
-    T = []
-    for c in range(3):
-        tau = np.concatenate(recs[c][0]); y = np.concatenate(recs[c][1])
-        best, bT = -1, 1.0
-        for cand in np.arange(0.1, 8.01, 0.1):
-            pred = tau <= cand
-            tpr = (pred & y).sum() / max(y.sum(), 1); tnr = (~pred & ~y).sum() / max((~y).sum(), 1)
-            if tpr + tnr > best:
-                best, bT = tpr + tnr, cand
-        T.append(bT)
-    return torch.tensor(T, dtype=torch.float32)
-
-
 def train_model(name, train_logs, epochs, lr, seed, max_tracks=192, log=print, time_budget=None, F=14,
                 max_tau_pos=None, beta_nll=0.0):
     torch.manual_seed(seed); random.seed(seed); np.random.seed(seed)
     model = build(name, F)
     beta_nll = beta_nll or getattr(model, "beta_nll", 0.0)
-    if name == "KF-T":
-        model.fixed_T = fit_fixed_T(train_logs)
     opt = torch.optim.Adam(model.parameters(), lr=lr)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, epochs * len(train_logs)))
     hist = []

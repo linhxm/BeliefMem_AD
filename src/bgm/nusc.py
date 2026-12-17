@@ -6,9 +6,6 @@ Built from data/nuscenes/prepared (scripts/nusc_prepare.py). Key frames only (2 
     tracking class by Hungarian on centre distance (<= 2 m); a matched detection gives det / z / vz / score for that
     track (training labels). Unmatched detections are real clutter, kept in L["dets"] for tracking.
   * Occluders for the visibility features: detections with score >= OCC_MIN (what a real system sees), not GT boxes.
-  * sim_det (v004): the tracked objects' detections come from the AV2 detector simulation (data.simulate_detector:
-    miss / noise / score from the LiDAR + radar point count, miss curve fitted to CenterPoint) instead of CenterPoint; occluders and L["dets"] stay
-    CenterPoint's, so only the detector of the tracked object changes.
   * Model classes: the 7 tracking classes mapped to the 3 groups of the AV2 models (vehicle, pedestrian, two-wheeler);
     the fine class is kept in L["fcls"] for evaluation.
 """
@@ -17,15 +14,12 @@ import numpy as np
 import torch
 from scipy.optimize import linear_sum_assignment
 
-from .data import cv_features, slim, simulate_detector
+from .data import cv_features, slim
 from .geometry import ROI
 
 PREP = os.path.join(os.path.dirname(__file__), "..", "..", "data", "nuscenes", "prepared")
 GROUP = np.array([0, 0, 0, 0, 1, 2, 2])          # car truck bus trailer -> vehicle; pedestrian; motorcycle bicycle
 DET_MIN, OCC_MIN, MATCH = 0.1, 0.3, 2.0
-# v004 sim_det: CenterPoint detection rate vs LiDAR + radar points, logistic fit on train scenes 0-599
-# (det rate 0.926 in both; the AV2 curve would give 0.70 on nuScenes' sparser 32-beam LiDAR)
-PD_NUSC = (0.299, 1.908)
 AFTER_S = 5.0                                     # seconds kept after the last exist frame (ghost frames)
 
 
@@ -35,7 +29,7 @@ def _load():
     return meta, gt
 
 
-def scene_log(sc, meta, gt, det, g_rows, d_rows, sim_det=False):
+def scene_log(sc, meta, gt, det, g_rows, d_rows):
     smp = sc["samples"]; T = len(smp)
     fidx = {s: f for f, s in enumerate(smp)}
     t = ((meta["timestamp"][smp] - meta["timestamp"][smp[0]]) / 1e6).astype(np.float32)
@@ -96,7 +90,7 @@ def scene_log(sc, meta, gt, det, g_rows, d_rows, sim_det=False):
         dets.append(dict(z=dxy[k].astype(np.float32), vz=dv[k].astype(np.float32), score=ds[k].astype(np.float32),
                          cls=GROUP[dc[k]], fcls=dc[k], rad=drad[k].astype(np.float32), gt=dgt[k]))
     det_m &= exist
-    # ---- windows (as data.simulate_detector): first detection .. last exist + AFTER_S
+    # ---- windows: first detection .. last exist + AFTER_S (ghost frames after the object is gone)
     after = int(round(AFTER_S / max(np.median(np.diff(t)) if T > 1 else 0.5, 1e-3)))
     start = np.full(N, -1); end = np.full(N, -1)
     for n in range(N):
@@ -107,8 +101,6 @@ def scene_log(sc, meta, gt, det, g_rows, d_rows, sim_det=False):
     L = dict(name=sc["name"], T=T, t=t, ego=ego, ego_cs=ego_cs, occ=occ, occ_valid=ov, pos=pos, vel=vel.astype(np.float32),
              pts=pts, self_slot=self_slot, cls=GROUP[fcls], fcls=fcls, rad=rad, exist=exist, rng=rng, det=det_m, z=z, vz=vz,
              score=score, pdet=score.copy(), start=start, end=end, dets=dets, sample=smp, zrad=zrad)
-    if sim_det:
-        L = simulate_detector(L, after=after, pd_coef=PD_NUSC)
     L = cv_features(L)
     keep = L["start"] >= 0
     for k in ("pos", "vel", "pts", "self_slot", "cls", "fcls", "rad", "exist", "rng", "det", "z", "vz", "score", "pdet",
@@ -128,13 +120,13 @@ def scene_city():
             for s in json.load(open(os.path.join(tab, "scene.json")))}
 
 
-def build_nusc(split, max_logs=None, skip=0, cache_dir=None, sim_det=False, city=None):
+def build_nusc(split, max_logs=None, skip=0, cache_dir=None, city=None):
     """split: 'train' or 'val' scenes of nuScenes (CenterPoint detections of that split).
     city (v005 G1): keep only the scenes of 'boston' or 'singapore' before skip / max_logs."""
     cache = None
     if cache_dir:
         n = f"{skip}+{max_logs}" if skip else f"{max_logs}"
-        cache = os.path.join(cache_dir, f"nusc_{split}_{n}{'_sim' if sim_det else ''}{f'_{city}' if city else ''}.pt")
+        cache = os.path.join(cache_dir, f"nusc_{split}_{n}{f'_{city}' if city else ''}.pt")
         if os.path.exists(cache):
             logs = torch.load(cache, weights_only=False)
             if all("zrad" in L for L in logs):
@@ -154,7 +146,7 @@ def build_nusc(split, max_logs=None, skip=0, cache_dir=None, sim_det=False, city
     for i, sc in enumerate(scenes):
         g_rows = np.concatenate([g_by.get(int(s), np.zeros(0, int)) for s in sc["samples"]])
         d_rows = np.concatenate([d_by.get(int(s), np.zeros(0, int)) for s in sc["samples"]])
-        logs.append(scene_log(sc, meta, gt, det, g_rows, d_rows, sim_det))
+        logs.append(scene_log(sc, meta, gt, det, g_rows, d_rows))
         if (i + 1) % 100 == 0:
             print(f"  nusc {split}: {i + 1}/{len(scenes)} scenes", flush=True)
     if cache:

@@ -1,7 +1,0 @@
-moving vehicles hidden >= 1 s: 624 frames in 48 logs (seed 0, ref BGM-LM, subset all)
-  BGM-LM           ADE 2.388  along -0.922  across|.| 0.907
-  BGM-LM-noNeg     dADE +0.094 [-0.133,+0.311]    dhit@2m -0.016 [-0.072,+0.058]    dNLL +0.025 [-0.075,+0.098]    d_along -0.133 [-0.365,+0.101] 
-  BGM-LM-meanPD    dADE +0.094 [-0.135,+0.312]    dhit@2m -0.014 [-0.071,+0.060]    dNLL +0.028 [-0.069,+0.100]    d_along -0.134 [-0.367,+0.102] 
-  BGM-LM-noVisPD   dADE +0.098 [-0.137,+0.323]    dhit@2m -0.016 [-0.072,+0.059]    dNLL +0.026 [-0.085,+0.106]    d_along -0.141 [-0.381,+0.099] 
-  BGM-LM-Decay     dADE +0.087 [-0.144,+0.311]    dhit@2m -0.010 [-0.062,+0.066]    dNLL +0.036 [-0.029,+0.110]    d_along -0.127 [-0.371,+0.126] 
-  KF-Decay         dADE +0.166 [+0.016,+0.282]*   dhit@2m -0.071 [-0.159,+0.013]    dNLL +0.177 [-0.469,+0.681]    d_along +0.019 [-0.231,+0.359] 

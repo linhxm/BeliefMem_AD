@@ -139,17 +139,17 @@ def test_mixture_measurement():
     assert m2.po_c.grad is not None and torch.isfinite(m2.po_c.grad).all() and m2.po_c.grad.abs().sum() > 0
 
 
-def test_bgm3_regimes():
-    """v005 BGM-3: the velocity evidence drives the standing regime; a hidden standing object does not drift;
+def test_beliefmem_regimes():
+    """BeliefMem: the velocity evidence drives the standing regime; a hidden standing object does not drift;
     the 2-regime ablation never uses S; gradients are finite."""
-    from bgm.bgm3 import BeliefFilter3
+    from bgm.beliefmem import BeliefMem
     torch.manual_seed(0)
     pat = [True] * 8 + [False] * 12
     Bm = _toy_batch(pat, K=20)                                            # moving at 5 m/s, vz = 5
     Bs = _toy_batch(pat, K=20)
     Bs["z_loc"] = torch.zeros_like(Bs["z_loc"]); Bs["vz"] = torch.zeros_like(Bs["vz"])
     Bs["occ"][:, 1, :2] = Bs["origin"]                                    # self disk stays at the start
-    f = BeliefFilter3().eval()
+    f = BeliefMem().eval()
     with torch.no_grad():
         om, os_ = f(Bm), f(Bs)
     assert om["mix_pi"][0, 7, 0] < 0.05, om["mix_pi"][0, 7]               # moving: standing regime ruled out
@@ -157,10 +157,10 @@ def test_bgm3_regimes():
     drift = (os_["mu"][0, -1] - os_["mu"][0, 7]).norm()
     assert drift < 0.3, drift                                             # hidden standing object stays put
     assert abs(om["mu"][0, -1, 0].item() - (10 + 5.0 * 1.9)) < 1.5        # moving one keeps going while hidden
-    f2 = BeliefFilter3(static_mode=False).eval()
+    f2 = BeliefMem(static_mode=False).eval()
     with torch.no_grad():
         assert f2(Bs)["mix_pi"][..., 0].abs().max() < 1e-6
-    f3 = BeliefFilter3()
+    f3 = BeliefMem()
     out = f3(Bm); (out["mu"].sum() + out["cov"].sum() + out["r"].sum() + out["mix_cov"].sum()).backward()
     g = sum(p.grad.abs().sum() for p in f3.parameters() if p.grad is not None)
     assert torch.isfinite(g) and g > 0
@@ -178,31 +178,21 @@ def test_position_loss_mask():
     assert nll_all > 1e3 and nll_cut < 5, (nll_all, nll_cut)
 
 
-def test_lidar_feats():
-    from bgm.features_v2 import lidar_feats
-    from bgm.lidar import N_BINS
-    ego = torch.zeros(1, 2); cs = torch.tensor([[1.0, 0.0]]); rho = torch.tensor([1.0])
-    q = torch.tensor([[[20.0, 0.0]]])
-    # feature order: (free, occluded, hit)
-    for first_hit, want in ((10.0, 1), (40.0, 0), (19.5, 2)):
-        depth = torch.full((1, N_BINS), 1e4); depth[0, N_BINS // 2 - 5:N_BINS // 2 + 5] = first_hit
-        f = lidar_feats(q, rho, ego, cs, depth)[0, 0]
-        assert f.argmax().item() == want, (first_hit, f)
-    # ego rotated by 90 deg: a point on the city +y axis is straight ahead in the ego frame
-    cs90 = torch.tensor([[0.0, 1.0]]); depth = torch.full((1, N_BINS), 1e4); depth[0, N_BINS // 2 - 5:N_BINS // 2 + 5] = 10.0
-    f = lidar_feats(torch.tensor([[[0.0, 20.0]]]), rho, ego, cs90, depth)[0, 0]
-    assert f[1] > 0.9, f
-
-
-def test_lane_feats():
-    from bgm.features_v2 import lane_feats
-    xs = torch.arange(0, 50, 1.0)
-    lanes = dict(lp=torch.stack([xs, torch.zeros_like(xs)], -1), lt=torch.tensor([[1.0, 0.0]]).expand(50, 2),
-                 lc=torch.zeros(50), li=torch.zeros(50))
-    f = lane_feats(torch.tensor([[10.0, 1.0]]), torch.tensor([[5.0, 0.0]]), lanes)[0]
-    assert f[0] == 1 and abs(f[1].item() - 0.5) < 1e-5 and abs(f[2].item() - 1) < 1e-5, f   # offset 1 m -> 0.5
-    f = lane_feats(torch.tensor([[10.0, 1.0]]), torch.tensor([[-5.0, 0.0]]), lanes)[0]
-    assert f[0] == 0, f                                                   # opposite heading: no lane
+def test_beliefmem_variants():
+    """IMM-Bern (classical: constants only, no context) and BeliefMem-C (cruising regime only) run end to end."""
+    from bgm.models import build
+    torch.manual_seed(0)
+    B = _toy_batch([True] * 8 + [False] * 12, K=20)
+    imm = build("IMM-Bern").eval()
+    with torch.no_grad():
+        o = imm(B)
+    assert torch.isfinite(o["mu"]).all() and torch.isfinite(o["r"]).all()
+    assert (o["r"][0, 8:] <= o["r"][0, 7] + 1e-6).all()                   # constant P_S, P_D: r only decays on misses
+    c = build("BeliefMem-C").eval()
+    with torch.no_grad():
+        oc = c(B)
+    assert oc["mix_pi"][..., 0].abs().max() < 1e-6 and oc["mix_pi"][..., 2].abs().max() < 1e-6
+    assert torch.allclose(oc["mix_pi"][..., 1], torch.ones_like(oc["mix_pi"][..., 1]))
 
 
 if __name__ == "__main__":
