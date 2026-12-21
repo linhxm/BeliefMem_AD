@@ -1,0 +1,217 @@
+\documentclass[journal]{IEEEtran}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{cite}
+\newcommand{\tablestar}{$^{*}$}
+
+\begin{document}
+
+\title{Belief Memory for Occluded Road Users:\\ Calibrated, Scan-Parallel Filtering and an Information-Headroom Analysis}
+
+\author{Nguyen Van Linh% <-- check name and add affiliation
+\thanks{Code, documentation and experiment logs: \url{https://github.com/linhxm/BeliefMem_AD}.}}
+
+\markboth{Manuscript draft}{Belief Memory for Occluded Road Users}
+
+\maketitle
+
+\begin{abstract}
+Autonomous vehicles must keep track of road users that are temporarily hidden from their sensors. Tracking-by-detection systems handle such gaps with hand-tuned coasting rules, and recent work replaces them with learned sequence models (GRU, Transformer, state-space models). We study this occlusion memory on nuScenes with real CenterPoint detections and make three contributions. First, we propose \emph{BeliefMem}, a belief filter whose state is a Bernoulli existence variable coupled to a three-regime interacting multiple-model (IMM) Gaussian mixture, with every filter parameter predicted from context by a small network. On the 150 validation scenes (3 seeds), BeliefMem lowers the position error after at least one second of occlusion from 1.62\,m (GRU, Transformer, Mamba) to 1.33\,m and the negative log-likelihood from 3.04 to 1.98\,nats, with 5--6$\times$ fewer parameters. Second, we derive a \emph{scan-parallel} variant in which all filter parameters depend only on inputs and time steps; the regime-wise Kalman filters and the existence--regime hidden Markov model then become associative scans, trainable in $O(\log T)$ depth and run online in $O(1)$ per step at 6--9\,$\mu$s per track and frame; it keeps the accuracy of BeliefMem and matches the deep models in existence AUROC (0.945). Against the strongest calibrated baseline, a GRU with a mixture-density head, it still lowers the error by 0.30\,m and the NLL by 0.43\,nats. Third, we ask why no architecture moves the error of hidden \emph{moving} vehicles. With oracle-headroom tests for every additional source of information---drivable-area map, lanes, surrounding traffic flow, ray-traced LiDAR free space, real association on a permanence benchmark, raw LiDAR at coasted tracks, and vehicle-to-infrastructure delay---we show that the remaining headroom is small or not reachable from the ego vehicle's own sensors. A cross-domain check on DanceTrack and SportsMOT confirms that motion models are close to saturation. Structured belief memory thus pays off mainly through calibration and cost, and further gains in accuracy require information beyond the ego vehicle's sensors.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Multi-object tracking, occlusion, Bayesian filtering, interacting multiple model, uncertainty calibration, parallel scan, autonomous driving.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARstart{A}{n} autonomous vehicle that forgets a pedestrian the moment a parked van hides her cannot plan safely around her. Modern 3D trackers built on LiDAR detections~\cite{weng2020ab3dmot,pang2022simpletrack,li2023polymot,wang2024mctrack} keep unmatched tracks alive for a fixed number of frames and extrapolate them with a constant-velocity Kalman filter; some never delete a track at all~\cite{wang2021immortal}. Random-finite-set trackers~\cite{mahler2014rfs,liu2023gnnpmb} attach an existence probability to each track, but with constant survival and detection probabilities. Learned alternatives replace the filter by a sequence model---GRU~\cite{cho2014gru}, Transformer~\cite{vaswani2017attention}, or a selective state-space model~\cite{gu2024mamba}---trained to predict where the hidden object is and whether it is still there.
+
+This paper asks two questions. Can a structured Bayesian memory, whose parameters are learned but whose form is a filter, beat these sequence models on real detections? And how much better can any memory get, given the information the ego vehicle actually has?
+
+\textbf{Contributions.}
+\begin{enumerate}
+\item \emph{BeliefMem} (Section~\ref{sec:method}): an existence-aware IMM belief filter with three motion regimes (standing, cruising, manoeuvring) whose transition, survival, detection and noise parameters are predicted from context. On nuScenes validation it improves position error and negative log-likelihood (NLL) over GRU, Transformer, Mamba and a constant-velocity filter, with 5--6$\times$ fewer parameters, across three seeds, one-city training and reduced training data (Section~\ref{sec:results}).
+\item A \emph{scan-parallel} formulation (Section~\ref{sec:scan}): when every parameter depends only on inputs and $\Delta t$, the regime-wise Kalman filters and the joint existence--regime HMM are exact associative scans~\cite{sarkka2021parallel,blelloch1990prefix}. The resulting filter matches the sequential one, keeps the accuracy of BeliefMem, reaches the existence AUROC of the deep models through an ROI-factorised existence output, trains $2.6$--$3\times$ faster than its sequential implementation, and runs online in 6--9\,$\mu$s per track and frame with about 9\,k multiply--accumulates (GRU: about 50\,k).
+\item An \emph{information-headroom analysis} (Section~\ref{sec:headroom}): oracle tests that bound what each additional information source could add, the error structure of hidden road users, and a re-implementation of the permanence protocol of~\cite{beyondsight2026} with real association. The remaining error is dominated by unobservable speed changes of hidden moving vehicles and by the impossibility of telling a still-hidden object from a departed one with the ego vehicle's own sensors.
+\end{enumerate}
+All code, settings, and negative results are public; nothing was tuned on the validation set.
+
+\section{Related Work}
+\textbf{Track management in 3D MOT.} AB3DMOT~\cite{weng2020ab3dmot}, SimpleTrack~\cite{pang2022simpletrack}, Poly-MOT~\cite{li2023polymot} and MCTrack~\cite{wang2024mctrack} coast unmatched tracks with a Kalman prediction for a fixed age; ImmortalTracker~\cite{wang2021immortal} never terminates tracks. GNN-PMB~\cite{liu2023gnnpmb} propagates Poisson multi-Bernoulli densities with constant probabilities of survival and detection. The standard nuScenes metric (AMOTA) removes ground-truth boxes without LiDAR or radar returns and interpolates gaps of predicted tracks~\cite{caesar2020nuscenes}, so it cannot reward memory of fully occluded objects.
+
+\textbf{Learned filters and sequence models.} KalmanNet~\cite{revach2022kalmannet} learns the Kalman gain; Recurrent Kalman Networks (RKN)~\cite{becker2019rkn} run a Kalman filter in a learned latent space; GRU-D~\cite{che2018grud} decays inputs and hidden state with the time since the last observation. Structured state-space models~\cite{smith2023s5,gu2024mamba} share the linear recurrence of a Kalman filter but drop the covariance (Riccati) recursion. Mixture density outputs~\cite{bishop1994mdn} give sequence models multi-modal predictions.
+
+\textbf{Parallel Bayesian filtering.} S\"arkk\"a and Garc\'{\i}a-Fern\'andez~\cite{sarkka2021parallel} showed that Kalman filtering and smoothing are associative operations and can be computed with a parallel prefix scan~\cite{blelloch1990prefix}. We extend this to a bank of regime-wise filters coupled through an existence--regime HMM, the structure of the IMM~\cite{blom1988imm} and of integrated probabilistic data association~\cite{musicki1994ipda}.
+
+\textbf{Object permanence.} PermaTrack~\cite{tokmakov2021permatrack} learns to hallucinate occluded objects from synthetic data; BeyondSight~\cite{beyondsight2026} adds about 30\,\% unobservable boxes to nuScenes and reports 0.249 mAP on them with a false-discovery rate of 0.85--0.98 for a camera end-to-end driver. Cooperative perception~\cite{yu2023v2xseq} observes occluded objects from roadside sensors. End-to-end trackers~\cite{zeng2022motr,hu2023uniad} learn memory jointly with perception.
+
+\section{Problem Setup}\label{sec:setup}
+We use nuScenes~\cite{caesar2020nuscenes} key frames (2\,Hz) with CenterPoint~\cite{yin2021centerpoint} detections (score $\geq 0.1$) for the seven tracking classes, grouped into vehicles, pedestrians and two-wheelers. A detection is associated with a ground-truth (GT) track by Hungarian matching on centre distance ($\leq 2$\,m, same class); this \emph{oracle association} isolates memory from data association (Section~\ref{sec:perm} removes it). A track's window runs from its first detection to 5\,s after its last annotated frame. At every frame of the window the memory receives the matched detection, if any (position, velocity, score, box size), the class, the time since the last detection $\tau$, and visibility cues from the other detections (score $\geq 0.3$); it outputs a position distribution $p(\mathbf{x}_t)$ and an existence probability $r_t$. The existence label is \emph{annotated and inside the 50\,m region of interest (ROI)}; after the last annotation the label is 0 (``ghost'' frames).
+
+\textbf{Metrics} on frames that are hidden for $\tau \geq 1$\,s: ADE (error of the mean, m), NLL of the GT position (nats, clipped at 50), coverage of the 90\,\% region (cov90), ANEES (mean normalised error squared divided by 2; ideal 1), existence AUROC on all missed frames (and on missed frames with $\tau\geq1$\,s), and ghost@R90, the share of ghost frames whose $r$ exceeds the 10th percentile of $r$ on hidden frames.
+
+\textbf{Protocol.} Train on all 700 training scenes, evaluate once on the 150 validation scenes, seeds 0--2, fixed settings (belief filters: 8 epochs, learning rate $3\cdot10^{-3}$; deep models: 20 epochs, Mamba 10, $2\cdot10^{-3}$; classical filters: 4 epochs, $3\cdot10^{-2}$). Model development used training scenes 600--699 as a development split; the validation set was not used for any choice. Differences are reported as X $-$ reference, seed-averaged, with 95\,\% confidence intervals from a scene bootstrap ($^*$: interval excludes 0).
+
+\section{BeliefMem}\label{sec:method}
+\subsection{State and generative model}
+The belief of a track is a Bernoulli--IMM density
+\begin{equation}
+p(\mathbf{x}_t, e_t, m_t) = r_t\,\pi_t(m)\,\mathcal{N}(\mathbf{x}_t; \boldsymbol{\mu}_t^{m}, \mathbf{P}_t^{m}),
+\end{equation}
+with existence $e_t$ ($r_t = P(e_t{=}1)$) and motion regime $m \in \{S, C, K\}$: \emph{standing} (2D random walk of the position, $\sigma \leq 0.3$\,m/$\sqrt{\text{s}}$), \emph{cruising} and \emph{manoeuvring} (constant velocity with acceleration noise capped per class at 2/1/2 and 6/3/6\,m/s$^2$ for vehicles/pedestrians/two-wheelers). A detection measures position and velocity; in regime $S$ the velocity measurement enters through a zero-mean likelihood with a learned per-class spread.
+
+\subsection{Context-dependent parameters}
+A GRU over per-frame features (32 hidden units) predicts, at every step, the regime transition matrix $\Pi_t$ (diagonal bias initialised to stay $\approx0.95$), the probability of survival, the probability of detection from the visibility of the belief (sigma points ray-cast against the disks of other detections), the measurement noise from score, visibility, partial-view size ratio, speed and class, and per-regime covariance scales of the output. Prediction, update and the Bernoulli miss update
+\begin{equation}
+r^{-}_t = P_S\, r_{t-1}, \qquad r_t = \frac{r^{-}_t (1-P_D)}{1 - r^{-}_t P_D}
+\end{equation}
+follow the IMM~\cite{blom1988imm} and the Bernoulli filter~\cite{mahler2014rfs}. The output is the three-component mixture.
+
+\subsection{Training}
+The loss is the mixture NLL of the GT position on existing frames, weighted by $\text{stop-grad}(\bar\sigma^2)^{0.5}$ ($\beta$-NLL~\cite{seitzer2022betanll}), plus the binary cross-entropy of $r_t$, plus $0.1\times$ the cross-entropy of $\pi_t(S)$ against the label ``GT speed $<0.5$\,m/s'' that keeps the regimes apart. BeliefMem has 10,969 parameters.
+
+\section{Scan-Parallel Belief Memory}\label{sec:scan}
+BeliefMem is sequential: its parameters depend on the recurrent context and on the posterior (visibility of the belief, IMM mixing), so training is $O(T)$ deep and slow on a CPU. We make every parameter a function of the \emph{inputs} and $\Delta t$ only:
+\begin{itemize}
+\item the context is a per-frame MLP plus a causal depthwise convolution (kernel 5) over the input features, not a recurrence;
+\item visibility is evaluated at the constant-velocity extrapolation of the last detection (an input), not at the belief;
+\item IMM mixing is replaced by a non-interacting bank of regime-wise Kalman filters whose weights follow the HMM; the process noise reads the speed of the last detection.
+\end{itemize}
+\textbf{Proposition.} Under these conditions, (i) each regime-wise Kalman filter is an associative scan over the elements $(\mathbf{A}_t, \mathbf{b}_t, \mathbf{C}_t, \boldsymbol{\eta}_t, \mathbf{J}_t)$ of~\cite{sarkka2021parallel}; (ii) the joint chain over $\{\varnothing\}\cup\{S,C,K\}\times\{\text{detectable}, \text{undetectable}\}$, with transition $\Pi_t$, survival $P_S$, absorbing absent state and emission $P_D$ on missed frames or the regime-wise predictive likelihood on detected frames, is a product of non-negative matrices, computed as a log-space prefix scan. Both scans give the exact sequential filter in $O(\log T)$ depth, and the online filter costs $O(1)$ per step.
+
+We verified equality with the sequential implementation in float64 (Kalman: mean $\leq 1.4\cdot10^{-10}$, covariance $\leq 4.5\cdot10^{-12}$; HMM $<10^{-9}$; gradients relative $<10^{-5}$).
+
+\textbf{Existence output.} The existence label mixes physical existence with ``inside the ROI''. We therefore output $r^{\text{label}} = P(e{=}1)\,P(\mathbf{x}\in\text{ROI}\mid\text{belief})$, with the ROI probability estimated from 32 fixed reparameterised samples of the belief, and add a residual head, $\text{logit}\,r = \text{logit}\,r^{\text{label}} + f_{\text{ex}}(\cdot)$, whose last layer is initialised at zero so that training starts from the Bayesian posterior. The full model (``Scan-BeliefMem'') has 9,690 parameters.
+
+\section{Results}\label{sec:results}
+\subsection{Main comparison}
+Table~\ref{tab:main} compares the memories on the validation set. Baselines: KF-Decay (constant velocity, existence decaying with $\tau$), IMM-Bern (same regimes as BeliefMem with per-class constant parameters), GRU, Transformer and Mamba (51--68\,k parameters, single Gaussian output), GRU-D~\cite{che2018grud}, RKN~\cite{becker2019rkn} and GRU-MDN, a GRU with the same three-component mixture head, mixture loss and regime supervision as BeliefMem.
+
+\begin{table*}[t]
+\caption{Validation set (150 scenes), frames hidden for $\geq1$\,s; mean $\pm$ sd over 3 seeds. ADE of moving vehicles in the last column.}
+\label{tab:main}
+\centering
+\begin{tabular}{lrcccccccc}
+\toprule
+Model & Params & ADE [m] $\downarrow$ & NLL $\downarrow$ & cov90 & ANEES & AUROC $\uparrow$ & AUROC$_{\tau\geq1}$ $\uparrow$ & ghost@R90 $\downarrow$ & ADE mov.\ veh. \\
+\midrule
+KF-Decay & 24 & 2.084\,$\pm$\,.003 & 4.099\,$\pm$\,.005 & 0.911 & 0.82 & 0.774 & 0.667 & 0.614 & 5.03 \\
+IMM-Bern & 9,190 & 1.468\,$\pm$\,.003 & 2.276\,$\pm$\,.008 & 0.885 & 1.42 & 0.774 & 0.667 & 0.616 & 5.57 \\
+GRU & 51,270 & 1.623\,$\pm$\,.001 & 3.042\,$\pm$\,.009 & 0.864 & 1.72 & 0.939 & 0.945 & 0.164 & 6.57 \\
+Transformer & 68,294 & 1.622\,$\pm$\,.002 & 3.227\,$\pm$\,.036 & 0.854 & 3.11 & 0.938 & 0.943 & 0.165 & 6.56 \\
+Mamba & 66,184 & 1.629\,$\pm$\,.004 & 3.270\,$\pm$\,.010 & 0.886 & 1.75 & 0.936 & 0.941 & 0.165 & 6.60 \\
+GRU-D & 26,832 & 1.623\,$\pm$\,.001 & 2.985\,$\pm$\,.091 & 0.870 & 1.71 & 0.937 & 0.943 & 0.166 & 6.57 \\
+RKN & 14,462 & 1.624\,$\pm$\,.001 & 3.222\,$\pm$\,.021 & 0.885 & 1.40 & 0.932 & 0.939 & 0.174 & 6.58 \\
+GRU-MDN & 52,115 & 1.633\,$\pm$\,.004 & 2.477\,$\pm$\,.027 & 0.897 & 1.23 & \textbf{0.941} & \textbf{0.946} & 0.163 & 6.69 \\
+\midrule
+BeliefMem & 10,969 & \textbf{1.328}\,$\pm$\,.007 & \textbf{1.983}\,$\pm$\,.007 & 0.941 & 0.69 & 0.933 & 0.935 & 0.175 & 5.22 \\
+Scan-BeliefMem & 9,690 & 1.333\,$\pm$\,.002 & 2.044\,$\pm$\,.013 & \textbf{0.947} & 0.60 & 0.939 & 0.945 & \textbf{0.160} & 5.18 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\textbf{Position and calibration.} BeliefMem has the lowest error and NLL in every seed. Against GRU the paired differences are $\Delta$ADE $=+0.295$ [$+0.127$, $+0.521$]\tablestar\ and $\Delta$NLL $=+1.060$ [$+0.784$, $+1.440]$\tablestar; Transformer and Mamba behave like GRU ($+0.29$/$+0.30$\,m). Against IMM-Bern, which shares the regime structure but not the learned parameters, NLL improves by $0.293$ [$0.191$, $0.406$]\tablestar\ and ADE by $0.141$ [$-0.032$, $0.301$] (better in 3/3 seeds; significant for occlusions of 1--4\,s and in rain). The three deep sequence models are over-confident (cov90 0.85--0.89); BeliefMem is conservative (cov90 0.94, ANEES 0.69).
+
+\textbf{Stronger baselines and the scan-parallel variant.} GRU-D and RKN behave like GRU (ADE 1.62\,m, NLL 2.99--3.22). A mixture-density head is the strongest calibration baseline: GRU-MDN lowers the NLL of GRU from 3.04 to 2.48 at unchanged ADE (1.63\,m), so about half of the NLL gap between GRU and the belief filters comes from the single-Gaussian output. Scan-BeliefMem keeps the accuracy of BeliefMem ($\Delta$ADE $=-0.006$ [$-0.031$, $+0.026$]) at a slightly higher NLL ($+0.061$ [$+0.011$, $+0.123$]\tablestar) and closes its existence gap: AUROC$_{\tau\geq1}$ rises from 0.935 to 0.945 ($+0.011$ [$+0.006$, $+0.015$]\tablestar), equal to GRU and GRU-MDN (differences within $\pm0.001$, not significant), with the lowest ghost rate (0.160). Against GRU-MDN it improves ADE by 0.299 [0.127, 0.560]\tablestar\ and NLL by 0.433 [0.313, 0.584]\tablestar, Both belief filters are mildly conservative (cov90 0.94--0.95, ANEES 0.6--0.7), whereas every deep model, including GRU-MDN, is over-confident (cov90 0.85--0.90).
+
+\textbf{Existence.} Learned survival and detection probabilities lift existence AUROC from 0.774 (IMM-Bern, constant parameters) to 0.933, close to the deep models (0.936--0.939). The deep models remain better for occlusions longer than 4\,s (GRU 0.976 vs.\ 0.961). A memoryless gradient-boosted classifier on the current-frame features reaches 0.939 for $\tau\geq4$\,s on the development split: at long gaps the label is mostly geometric (has the object left the ROI?), which motivated the ROI-factorised output of Section~\ref{sec:scan}.
+
+\subsection{Ablations, transfer and data efficiency}
+\begin{table}[t]
+\caption{Ablations of BeliefMem (validation, 3 seeds; X $-$ BeliefMem, all hidden $\geq1$\,s frames).}
+\label{tab:abl}
+\centering
+\begin{tabular}{lcc}
+\toprule
+Variant & $\Delta$ADE [m] & $\Delta$NLL \\
+\midrule
+single regime (no IMM) & $+0.243$\tablestar & $+1.096$\tablestar \\
+no standing regime & $+0.047$ & $+0.223$\tablestar \\
+constant $\Pi$ & $+0.002$ & $+0.010$ \\
+no partial-view cue in $R$ & $-0.000$ & $+0.016$\tablestar \\
+no output calibration head & $-0.017$ & $-0.059$\tablestar \\
+\bottomrule
+\end{tabular}
+\end{table}
+The regime structure carries the gain (Table~\ref{tab:abl}): a single regime loses 0.24\,m and 1.1\,nats; removing the standing regime costs 0.11\,m on objects that never move. Context-dependent transitions and the partial-view cue are nearly neutral, and the output calibration head slightly hurts.
+
+Trained on one city and tested on the other, BeliefMem stays best: Boston test 1.296\,m when trained on Singapore (GRU 1.594), Singapore test 1.378\,m when trained on Boston (GRU 1.681). With 10, 25, 50 and 100\,\% of the training scenes the error barely moves for any model (BeliefMem 1.351/1.365/1.334/1.328\,m; GRU 1.626/1.650/1.628/1.623\,m); only the NLL of the GRU improves with data (4.01 to 3.04). Under detection dropout BeliefMem keeps its lead (50\,\% dropout: 1.445 vs.\ GRU 1.674\,m); under position jitter of 1\,m the deep models degrade less (2.26 vs.\ 3.18\,m), a known weakness of measurement models with learned noise that is too small for the perturbation.
+
+\subsection{Cost}
+\begin{table}[t]
+\caption{Online cost per track and frame (numba, 1 thread, three largest development scenes) and training cost per scene (forward + backward, 12 threads).}
+\label{tab:cost}
+\centering
+\begin{tabular}{lcc}
+\toprule
+ & online [$\mu$s] & training [s/scene] \\
+\midrule
+GRU (2 layers) & 12.8--23.0 & 0.041 \\
+BeliefMem (sequential) & 8.1--13.3 & 0.505 \\
+Scan core, sequential & -- & 0.524 \\
+Scan core, associative scan & \textbf{5.9--9.3} & 0.204 \\
+\bottomrule
+\end{tabular}
+\end{table}
+Table~\ref{tab:cost} reports the scannable core (existence--regime HMM with regime-wise Kalman filters). Online it needs about 9\,k multiply--accumulates per step against about 50\,k for the GRU and is faster than the GRU under the same compiled implementation. A batched PyTorch GRU on many tracks reaches 3.6--4.7\,$\mu$s, so the honest statement is a 5$\times$ smaller operation count. In training the scan is 2.6$\times$ faster than the sequential filter; per epoch it is still slower than the fused GRU kernel, but it needs 8 instead of 20 epochs (total 712\,s vs.\ 407\,s on the development split).
+
+\section{Where Is the Remaining Headroom?}\label{sec:headroom}
+All memories share one weakness: hidden \emph{moving} vehicles (ADE 4--7\,m in Table~\ref{tab:main}). The architectures also converge: GRU, Transformer and Mamba differ by less than 0.01\,m, and a 10\,\% subset of the training data gives the same error as the full set. Both point to an information limit rather than an architecture limit. We test this with oracle-headroom experiments (Table~\ref{tab:headroom}): each adds one information source to trained memories and measures the best possible gain, before any model is built.
+
+\textbf{Error structure.} 76\,\% of the hidden validation rows are standing objects (BeliefMem ADE 0.73\,m); moving ones have 3.22\,m. For hidden moving vehicles (270 rows of the development split), 94--96\,\% of the squared error lies along the direction of travel, and the belief trails the true position by 4--5\,m: the vehicle accelerated while nobody observed it.
+
+\textbf{T1, drivable-area map.} On the development split, a Bayesian update with the nuScenes drivable-area mask (0.1\,m/px) as position prior. Only 63\,\% of the hidden vehicles stand on the mask (parked cars), and the update helps moving vehicles little (ADE 7.41$\to$7.31\,m) while hurting standing ones (0.97$\to$1.30\,m).
+
+\textbf{T3, lanes.} Lanes constrain the lateral direction, which holds only 4--6\,\% of the squared error; we did not pursue them.
+
+\textbf{T4, traffic flow.} The median velocity of visible detected vehicles within 20\,m and with a similar heading is \emph{worse} than the track's own last velocity in 60--70\,\% of cases (validation: 0.70 vs.\ 0.41\,m/s velocity error; 1.83 vs.\ 1.46\,m position error). It helps only for vehicles that start to move (6.95$\to$5.89\,m on 15--18 rows).
+
+\textbf{T2, ray-traced LiDAR free space.} From the raw LIDAR\_TOP sweep we mark polar cells crossed by rays in the 0.4--1.4\,m band above the local ground as free (0\,\% of hidden GT centres fall into free cells on the validation scenes used). Only about 4\,\% of the belief mass of hidden objects lies in free space, and about 1\,\% for departed ones: hidden objects sit in the occlusion shadow, where the LiDAR sees nothing. Cutting free space improves moving vehicles (7.82$\to$6.49\,m, 20 rows) and leaves standing objects and existence AUROC unchanged.
+
+\textbf{Permanence with real association.}\label{sec:perm} On the development split we re-implemented the protocol of~\cite{beyondsight2026} on its zero-point subset (boxes without LiDAR or radar returns, 20\,\% of its boxes; annotations of the benchmark are not released) with a CenterPoint-style greedy tracker. Scoring coasted tracks with a constant score gives 0.18 mAP$_\text{unobs}$; an oracle that knows which coasted tracks still cover a hidden object gives 0.49, and 0.65 with oracle positions. The headroom is large, but a gradient-boosted classifier on 21 track features reaches only 0.11 (AUROC 0.935): hidden objects are 0.7\,\% of coasted tracks, a base rate at which even good ranking yields low precision. Adding raw-LiDAR features at the coasted position (held-out scenes with downloaded sweeps; points inside, free fraction, occluded fraction, gap to the nearest return) raises it from 0.030 to 0.041 on held-out scenes (oracle 0.473). Ghost tracks also lie mostly in shadows (62\,\% vs.\ 83\,\% occluded footprint): whether something is still behind an occluder is not observable from the ego vehicle.
+
+\textbf{Cooperative perception.} On V2X-Seq~\cite{yu2023v2xseq}, roadside sensors add $+14$ MOTA to vehicle-only LiDAR tracking, but a 200\,ms communication delay costs only 2.9 MOTA for late fusion (53.18$\to$50.32), leaving little for a delay-compensating memory.
+
+\textbf{Cross-domain check of motion models.} On DanceTrack~\cite{sun2022dancetrack} and SportsMOT~\cite{cui2023sportsmot}, where motion is non-linear, we kept a ByteTrack-style association~\cite{zhang2022bytetrack} fixed and replaced only the predicted box by the GT box (perfect motion). HOTA~\cite{luiten2021hota} rises by 7.6 (50.4$\to$58.0) and 4.5 (70.7$\to$75.3); learned motion models already report about $+9$ on DanceTrack~\cite{lv2024diffmot}. Most remaining identity switches happen between overlapping people and persist under perfect motion.
+
+\begin{table}[t]
+\caption{Oracle headroom of additional information (details in Section~\ref{sec:headroom}).}
+\label{tab:headroom}
+\centering
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{p{2.5cm}p{2.6cm}p{2.7cm}}
+\toprule
+Source & Oracle / best case & Reachable \\
+\midrule
+Architecture (GRU, Transf., Mamba) & -- & spread $<0.01$\,m \\
+Training data 10\,\%$\to$100\,\% & -- & $\leq0.03$\,m \\
+T1 drivable map & mov.\ 7.41$\to$7.31\,m & hurts standing \\
+T3 lanes & 4--6\,\% of sq.\ error & -- \\
+T4 traffic flow & worse in 60--70\,\% & 15--18 rows gain \\
+T2 LiDAR free space & 4\,\% of belief mass & mov.\ 7.8$\to$6.5\,m (20 rows) \\
+Permanence, existence & 0.18$\to$0.49 mAP & 0.11 (GBDT) \\
+\quad + raw LiDAR & 0.47 (oracle) & 0.030$\to$0.041 \\
+V2X delay 200\,ms & 2.9 MOTA & -- \\
+Motion (DanceTrack/Sports) & +7.6/+4.5 HOTA & $\approx$+9 taken~\cite{lv2024diffmot} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion and Limitations}
+\textbf{What a structured memory buys.} The regime structure gives a real, robust gain in position error over sequence models of 5$\times$ the size, and the belief form gives far better NLL and coverage; the scan formulation removes the cost penalty online. Accuracy for hidden moving vehicles, however, is bounded by unobserved speed changes, and existence at long gaps by unobservability: no tested information source available to the ego vehicle closes these gaps.
+
+\textbf{Limitations.} The main comparison uses oracle association; Section~\ref{sec:perm} uses a real tracker but only on a re-implemented subset of the permanence benchmark, whose annotations and evaluation code are not public. The study uses one dataset and one detector for the main results. The headroom tests are upper bounds for the specific information encodings we chose (a learned encoder could extract more), and some subgroups are small (e.g., 20 moving rows in T2). BeliefMem is over-conservative (ANEES 0.69) and weaker than deep models under 1\,m position jitter and for existence beyond 4\,s.
+
+\textbf{Implications.} For benchmarks: AMOTA cannot reward occlusion memory, and permanence metrics should report the base rate of hidden objects among maintained tracks. For methods: further accuracy gains need information the ego vehicle does not have (other agents' sensors, intent, map semantics such as traffic lights), while calibration and cost are where structured memory already helps.
+
+\section{Conclusion}
+We presented BeliefMem, an existence-aware IMM belief filter with learned parameters, and a scan-parallel variant that trains in logarithmic depth and runs online at a few microseconds per track. On nuScenes it improves position error and especially calibration over GRU, Transformer, Mamba, GRU-D, RKN and a mixture-density GRU with far fewer parameters, and the scan-parallel variant matches the deep models in existence ranking. Oracle-headroom tests show that the remaining errors of occlusion memory are bounded by information rather than by architecture.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

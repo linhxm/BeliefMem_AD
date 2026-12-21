@@ -46,3 +46,6 @@ runs/**/gt_eval/
 runs/**/data/*.txt
 runs/**/val_seqmap.txt
 runs/**/eval_scenes.json
+
+# internal prompt kit (personal, shared across projects): never committed
+.prompt/
