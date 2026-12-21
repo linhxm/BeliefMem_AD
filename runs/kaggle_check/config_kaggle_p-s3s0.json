@@ -1,0 +1,21 @@
+{
+ "tag": "kaggle_check",
+ "models": [
+  "KF-Decay"
+ ],
+ "seeds": [
+  0
+ ],
+ "train_logs": null,
+ "val_logs": 150,
+ "dev_logs": null,
+ "dev_first": false,
+ "city": null,
+ "epochs_deep": 20,
+ "epochs_bgm": 8,
+ "epochs_classical": 4,
+ "epochs_mamba": 10,
+ "threads": 4,
+ "train_frac": null,
+ "subset_seed": 0
+}

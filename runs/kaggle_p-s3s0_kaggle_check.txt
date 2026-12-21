@@ -1,0 +1,7 @@
+data: train 700 scenes / 33301 tracks, val 150 scenes / 6438 tracks (7s)
+    [KF-Decay s0] epoch 1/4 loss 0.2285 (150s)
+    [KF-Decay s0] epoch 2/4 loss 0.1881 (302s)
+    [KF-Decay s0] epoch 3/4 loss 0.1846 (456s)
+    [KF-Decay s0] epoch 4/4 loss 0.1822 (623s)
+KF-Decay s0: train 628s, eval 16s | ADE_hid=1.341 hit2_hid=0.836 NLL_hid=3.134 cov90_hid=0.841 NLL_det=0.160 AUROC=0.774 Brier=0.121 ECE=0.036 ghost@R90=0.614 FDR@0.5=0.294 recall@0.5=0.043 recall_near@0.5=0.066 ADE_long=2.080 hit2_long=0.720 NLL_long=4.092 cov90_long=0.910 AUROC_long=0.667 Brier_long=0.083 ECE_long=0.018 share_long_hid=0.426 ANEES_long=0.829 cov_err_long=0.010 n_mveh_long=298.000 ADE_mveh_long=5.027 hit2_mveh_long=0.369 NLL_mveh_long=5.647 cov90_mveh_long=0.715
+done

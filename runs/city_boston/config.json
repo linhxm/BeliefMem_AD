@@ -1,0 +1,26 @@
+{
+ "tag": "city_boston",
+ "models": [
+  "KF-Decay",
+  "IMM-Bern",
+  "GRU",
+  "Mamba",
+  "BGM-robust-beta",
+  "BeliefMem"
+ ],
+ "seeds": [
+  2
+ ],
+ "train_logs": null,
+ "val_logs": 150,
+ "dev_logs": null,
+ "dev_first": false,
+ "city": "boston",
+ "epochs_deep": 20,
+ "epochs_bgm": 8,
+ "epochs_classical": 4,
+ "epochs_mamba": 10,
+ "threads": 12,
+ "train_frac": null,
+ "subset_seed": 0
+}

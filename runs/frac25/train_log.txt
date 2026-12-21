@@ -1,0 +1,18 @@
+data: train 175 scenes / 7795 tracks, val 150 scenes / 6438 tracks (3s)
+skip KF-Decay s0 (exists)
+skip IMM-Bern s0 (exists)
+skip GRU s0 (exists)
+skip BeliefMem s0 (exists)
+done
+data: train 175 scenes / 7795 tracks, val 150 scenes / 6438 tracks (3s)
+skip KF-Decay s1 (exists)
+skip IMM-Bern s1 (exists)
+skip GRU s1 (exists)
+skip BeliefMem s1 (exists)
+done
+data: train 175 scenes / 7795 tracks, val 150 scenes / 6438 tracks (3s)
+skip KF-Decay s2 (exists)
+skip IMM-Bern s2 (exists)
+skip GRU s2 (exists)
+skip BeliefMem s2 (exists)
+done

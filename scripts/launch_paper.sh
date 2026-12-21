@@ -6,7 +6,6 @@
 #   S2 ablations, seeds 0-2             runs/ablation   (reference: BeliefMem in runs/main)
 #   S3 one-city training, seeds 0-2     runs/city_boston, runs/city_singapore
 #   S4 data efficiency (10/25/50 % of the train scenes, random subset), seeds 0-2   runs/frac<p>
-#   S5 main comparison, seeds 3-4       runs/main
 #   sh scripts/launch_paper.sh > runs/paper.out 2>&1
 cd "$(dirname "$0")/.."
 PY=${PY:-./.venv/Scripts/python}
@@ -25,5 +24,4 @@ for s in 0 1 2; do
   for p in 10 25 50; do $R --tag frac$p --train_frac 0.$p --models $FRAC --seeds $s; done
   echo "S4 seed $s done"
 done
-for s in 3 4; do $R --tag main --models $MAIN --seeds $s; echo "S5 seed $s done"; done
 echo "paper experiments done"

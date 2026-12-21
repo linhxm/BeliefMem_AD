@@ -1,0 +1,8 @@
+{
+ "KF-Decay": 24,
+ "IMM-Bern": 9190,
+ "GRU": 51270,
+ "Mamba": 66184,
+ "BGM-robust-beta": 7509,
+ "BeliefMem": 10969
+}

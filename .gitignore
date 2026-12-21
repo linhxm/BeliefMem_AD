@@ -36,3 +36,13 @@ runs/**/scenes.json
 runs/**/first_token.json
 runs/**/*.csv
 runs/**/*.pkl
+
+# nuScenes-derived caches for Kaggle (private dataset only)
+kaggle/cache_ds/
+
+# screening (v008): cloned evaluation code, copied ground truth and tracker outputs on DanceTrack / SportsMOT
+screening/mot/TrackEval/
+runs/**/gt_eval/
+runs/**/data/*.txt
+runs/**/val_seqmap.txt
+runs/**/eval_scenes.json
