@@ -46,6 +46,40 @@ def visibility_b(q, rho, ego, occ, ov, self_idx, n_rays=N_RAYS):
     return torch.stack([r / ROI, occ_frac, (r <= ROI).to(q.dtype)], -1)
 
 
+def zbuffer(ego, occ, ov, nb=3600):
+    """Polar depth map of every frame, built once: for each azimuth bin, the far edge (range + radius) of the two
+    nearest occluders covering the bin centre and their slots. ego [T,2], occ [T,M,3], ov [T,M] ->
+    (depth [T*nb, 2], slot [T*nb, 2], nb), flattened so that row f*nb + bin is frame f."""
+    od = occ[..., :2] - ego[:, None]
+    orr = od.norm(dim=-1).clamp_min(1e-3)
+    oth = torch.atan2(od[..., 1], od[..., 0])
+    oal = torch.asin((occ[..., 2] / orr).clamp(max=1.0))
+    c = (torch.arange(nb, dtype=occ.dtype) + 0.5) * (2 * math.pi / nb) - math.pi
+    diff = torch.remainder(c[None, None] - oth[..., None] + math.pi, 2 * math.pi) - math.pi   # [T,M,nb]
+    far = torch.where((diff.abs() < oal[..., None]) & ov[..., None], (orr + occ[..., 2])[..., None], math.inf)
+    k = min(2, occ.shape[1])
+    d, s = far.topk(k, dim=1, largest=False)                                                 # [T,k,nb]
+    if k < 2:
+        d = torch.cat([d, torch.full_like(d, math.inf)], 1); s = torch.cat([s, s], 1)
+    return d.permute(0, 2, 1).reshape(-1, 2), s.permute(0, 2, 1).reshape(-1, 2), nb
+
+
+def visibility_z(q, rho, ego, zb, f, self_idx, n_rays=N_RAYS):
+    """visibility_b from the z-buffer of zbuffer(): q [N,S,2], rho [N], ego [N,2], f [N] frame, self_idx [N] -> [N,S,3]"""
+    depth, slot, nb = zb
+    d = q - ego[:, None]
+    r = d.norm(dim=-1).clamp_min(1e-3)
+    phi = torch.atan2(d[..., 1], d[..., 0])
+    half = torch.atan(rho[:, None] / r)
+    k = torch.linspace(-1.0, 1.0, n_rays, dtype=q.dtype)
+    rays = phi[..., None] + half[..., None] * k                                              # [N,S,K]
+    b = (torch.floor((rays + math.pi) * (nb / (2 * math.pi))).long() % nb) + (f * nb)[:, None, None]
+    dd, ss = depth[b], slot[b]                                                               # [N,S,K,2]
+    near = torch.where(ss[..., 0] == self_idx[:, None, None], dd[..., 1], dd[..., 0])
+    occ_frac = (near < r[..., None]).to(q.dtype).mean(-1)
+    return torch.stack([r / ROI, occ_frac, (r <= ROI).to(q.dtype)], -1)
+
+
 def sigma_points(m, C, kappa=1.0):
     """2-D unscented points: m [N,2], C [N,2,2] -> pts [N,5,2], w [5]"""
     Lc = torch.linalg.cholesky(C + EPS * torch.eye(2))
@@ -429,6 +463,112 @@ class MambaModel(nn.Module):
         return self.head(self.norm(x), B)
 
 
+class _MixHead(nn.Module):
+    """v007 baseline head: mixture of M Gaussians around the CV anchor (mixture density network) + existence; returns
+    the moment-matched mean / covariance and the components (mix_pi, mix_mu, mix_cov), so the loss and the NLL are
+    those of the mixture, exactly as for BeliefMem (component 0 also gets the same "standing" auxiliary target)."""
+
+    def __init__(self, d, M=3):
+        super().__init__()
+        self.M = M; self.o = nn.Linear(d, M * 6 + 1)
+
+    def forward(self, x, B):
+        M = self.M; o = self.o(x); sh = o.shape[:-1]
+        c = o[..., :M * 6].reshape(*sh, M, 6)
+        pi = torch.softmax(c[..., 5], -1)
+        mu = B["anchor"][..., None, :] + 5.0 * c[..., :2]
+        Lc = torch.zeros(*sh, M, 2, 2)
+        Lc[..., 0, 0] = Fn.softplus(c[..., 2]) + 0.05; Lc[..., 1, 1] = Fn.softplus(c[..., 3]) + 0.05; Lc[..., 1, 0] = c[..., 4]
+        cov = Lc @ Lc.transpose(-1, -2) + EPS * torch.eye(2)
+        mm = (pi[..., None] * mu).sum(-2); d = mu - mm[..., None, :]
+        C = (pi[..., None, None] * (cov + d[..., :, None] * d[..., None, :])).sum(-3)
+        return dict(mu=mm, cov=0.5 * (C + C.transpose(-1, -2)) + EPS * torch.eye(2), r=torch.sigmoid(o[..., -1]).clamp(1e-4, 1 - 1e-4),
+                    mix_pi=pi, mix_mu=mu, mix_cov=cov)
+
+
+class GRUMDNModel(GRUModel):
+    """v007 baseline: the GRU baseline with a 3-component mixture head (is BeliefMem's NLL edge just the mixture?)."""
+
+    def __init__(self, F=14, d=64):
+        super().__init__(F, d); self.head = _MixHead(d)
+
+
+class GRUDModel(nn.Module):
+    """v007 baseline: GRU-D (Che et al. 2018, "Recurrent neural networks for multivariate time series with missing
+    values"). Observed variables o = (position / 50, detected velocity / 10, score), present only on detection frames;
+    while missing they decay from the last observed value to the mean (0) with gamma_x = exp(-relu(w_x delta + b_x)),
+    and the hidden state decays with gamma_h = exp(-relu(W_h delta + b_h)); delta = time since the last detection.
+    The always-available inputs X, the decayed observations and the mask feed a GRU cell; same head as GRU."""
+
+    def __init__(self, F=14, d=64, n_obs=5):
+        super().__init__()
+        self.wx = nn.Parameter(torch.zeros(n_obs)); self.bx = nn.Parameter(torch.zeros(n_obs))
+        self.gh = nn.Linear(1, d)
+        self.inp = nn.Linear(F + n_obs + 1, d); self.cell = nn.GRUCell(d, d); self.head = _Head(d)
+
+    def forward(self, B):
+        N, K = B["mask"].shape
+        obs = torch.cat([B["z_loc"] / 50, B["vz"] / 10, B["score"][..., None]], -1)
+        h = torch.zeros(N, self.cell.hidden_size); last = torch.zeros(N, obs.shape[-1]); hs = []
+        for k in range(K):
+            m = B["det"][:, k, None].float(); delta = B["tau"][:, k, None]
+            last = m * obs[:, k] + (1 - m) * last
+            gx = torch.exp(-Fn.relu(self.wx * delta + self.bx))
+            xh = m * obs[:, k] + (1 - m) * gx * last
+            h = torch.exp(-Fn.relu(self.gh(delta))) * h
+            h = self.cell(Fn.silu(self.inp(torch.cat([B["X"][:, k], xh, m], -1))), h)
+            hs.append(h)
+        return self.head(torch.stack(hs, 1), B)
+
+
+class RKNModel(nn.Module):
+    """v007 baseline: Recurrent Kalman Network (Becker et al. 2019). Encoder: X -> latent observation w (m dims) and
+    its variance; latent state n = 2m with H = [I, 0]; locally linear transition A = sum_k alpha_k(mu, dt) A_k plus a
+    control term from X, process noise diag(q) dt; closed-form Kalman update on detection frames only (missing
+    observations are skipped). Full latent covariance (the paper factorises it for size; n = 32 is small).
+    Each A_k is rescaled to spectral norm <= 1 (so is their convex combination): with free A_k the latent state
+    blew up over long occlusions (up to 20 steps without an update) and training diverged.
+    Decoder: same head as GRU on [posterior mean, log posterior variances]."""
+
+    def __init__(self, F=14, m=16, K=8):
+        super().__init__()
+        n = 2 * m; self.m, self.n = m, n
+        self.enc = mlp(F, 64, m); self.enc_v = mlp(F, 64, m)
+        self.A = nn.Parameter(torch.eye(n).repeat(K, 1, 1) + 0.01 * torch.randn(K, n, n))
+        self.coef = mlp(n + 1, 32, K)
+        self.ctrl = nn.Linear(F, n); nn.init.zeros_(self.ctrl.weight); nn.init.zeros_(self.ctrl.bias)
+        self.q = nn.Parameter(torch.full((n,), -3.0)); self.v0 = nn.Parameter(torch.zeros(m))
+        self.head = _Head(2 * n)
+
+    def forward(self, B):
+        N, K = B["mask"].shape; m, n = self.m, self.n
+        I = torch.eye(n)
+        Ak = self.A / torch.linalg.matrix_norm(self.A, ord=2).clamp_min(1.0)[:, None, None]
+        feats = []
+        for k in range(K):
+            X = B["X"][:, k]
+            w = self.enc(X); rv = Fn.softplus(self.enc_v(X)) + 1e-3
+            if k == 0:
+                mu = torch.cat([w, torch.zeros(N, m)], -1)
+                P = torch.diag_embed(torch.cat([rv, Fn.softplus(self.v0).expand(N, m)], -1))
+            else:
+                dt = B["dt"][:, k, None]
+                alpha = torch.softmax(self.coef(torch.cat([mu, dt], -1)), -1)
+                A = torch.einsum("nk,kij->nij", alpha, Ak)
+                mu = (A @ mu[..., None])[..., 0] + self.ctrl(X)
+                P = A @ P @ A.transpose(-1, -2) + torch.diag_embed(Fn.softplus(self.q) * dt)
+                S = P[:, :m, :m] + torch.diag_embed(rv)
+                Kg = torch.linalg.solve(S, P[:, :m, :]).transpose(-1, -2)          # P H^T S^-1 (S symmetric)
+                mu_u = mu + (Kg @ (w - mu[:, :m])[..., None])[..., 0]
+                P_u = (I - Kg @ torch.cat([torch.eye(m), torch.zeros(m, m)], -1)) @ P
+                d = B["det"][:, k]
+                mu = torch.where(d[:, None], mu_u, mu)
+                P = torch.where(d[:, None, None], P_u, P)
+                P = 0.5 * (P + P.transpose(-1, -2))
+            feats.append(torch.cat([mu, torch.log(P.diagonal(dim1=-2, dim2=-1).clamp_min(1e-6))], -1))
+        return self.head(torch.stack(feats, 1), B)
+
+
 def _beliefmem(**kw):
     from .beliefmem import BeliefMem       # imported lazily: beliefmem builds on this module
     return BeliefMem(**kw)
@@ -453,6 +593,9 @@ def build(name, F=14):
         "GRU":         lambda: GRUModel(F=F),
         "Transformer": lambda: TransformerModel(F=F),
         "Mamba":       lambda: MambaModel(F=F),
+        "GRU-MDN":     lambda: GRUMDNModel(F=F),
+        "GRU-D":       lambda: GRUDModel(F=F),           # v007 baselines for missing observations / learned filters
+        "RKN":         lambda: RKNModel(F=F),
         # single-regime learned Bayesian memory: the v001 design and the best v004 variant
         "BGM":         lambda: BeliefFilter(),
         "BGM-robust-beta": lambda: _with(BeliefFilter(motion_ctx=False, meas="mix", q_cap=True), beta_nll=0.5),
@@ -463,6 +606,24 @@ def build(name, F=14):
         "BeliefMem-fixPi":  lambda: _with(_beliefmem(ctx_pi=False), beta_nll=0.5),
         "BeliefMem-noPartial": lambda: _with(_beliefmem(partial=False), beta_nll=0.5),
         "BeliefMem-noCal":  lambda: _with(_beliefmem(calib=False), beta_nll=0.5),
+        # v007 pilot (B3): parameters from the inputs only (no recurrent context), optionally visibility too
+        "BeliefMem-NR":     lambda: _with(_beliefmem(ctx="conv", F=F), beta_nll=0.5),
+        "BeliefMem-NRV":    lambda: _with(_beliefmem(ctx="conv", vis_src="input", F=F), beta_nll=0.5),
+        # v007 pilot (B5): scannable core (no IMM mixing, no posterior-dependent parameter) and its existence chains
+        "BeliefMem-SC":     lambda: _with(_beliefmem(ctx="conv", vis_src="input", F=F, mix=False, q_src="input"), beta_nll=0.5),
+        "BeliefMem-SCE":    lambda: _with(_beliefmem(ctx="conv", vis_src="input", F=F, mix=False, q_src="input",
+                                                     ps_regime=True), beta_nll=0.5),
+        "BeliefMem-SCED":   lambda: _with(_beliefmem(ctx="conv", vis_src="input", F=F, mix=False, q_src="input",
+                                                     ps_regime=True, detectability=True), beta_nll=0.5),
+        "BeliefMem-SCR":    lambda: _with(_beliefmem(ctx="conv", vis_src="input", F=F, mix=False, q_src="input",
+                                                     roi_out=True), beta_nll=0.5, use_scan=True),
+        "BeliefMem-SCEDR":  lambda: _with(_beliefmem(ctx="conv", vis_src="input", F=F, mix=False, q_src="input",
+                                                     ps_regime=True, detectability=True, roi_out=True), beta_nll=0.5, use_scan=True),
+        "BeliefMem-SCRX":   lambda: _with(_beliefmem(ctx="conv", vis_src="input", F=F, mix=False, q_src="input",
+                                                     roi_out=True, ex_head=True), beta_nll=0.5, use_scan=True),
+        "BeliefMem-SCRXA":  lambda: _with(_beliefmem(ctx="conv", vis_src="input", F=F, mix=False, q_src="input",
+                                                     roi_out=True, ex_head=True, r_age=True, r_floor=1e-6),
+                                          beta_nll=0.5, use_scan=True),
         "BGM-robust-beta-noNeg": lambda: _with(BeliefFilter(motion_ctx=False, meas="mix", q_cap=True, neg_info=False), beta_nll=0.5),
     }
     return zoo[name]()

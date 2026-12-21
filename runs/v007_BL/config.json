@@ -1,0 +1,21 @@
+{
+ "tag": "v007_BL",
+ "models": [
+  "GRU-MDN"
+ ],
+ "seeds": [
+  0
+ ],
+ "train_logs": 600,
+ "val_logs": 150,
+ "dev_logs": 100,
+ "dev_first": false,
+ "city": null,
+ "epochs_deep": 20,
+ "epochs_bgm": 8,
+ "epochs_classical": 4,
+ "epochs_mamba": 10,
+ "threads": 12,
+ "train_frac": null,
+ "subset_seed": 0
+}
