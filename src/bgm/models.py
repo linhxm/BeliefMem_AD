@@ -626,4 +626,7 @@ def build(name, F=14):
                                           beta_nll=0.5, use_scan=True),
         "BGM-robust-beta-noNeg": lambda: _with(BeliefFilter(motion_ctx=False, meas="mix", q_cap=True, neg_info=False), beta_nll=0.5),
     }
+    # deep baselines trained with the same beta-NLL weight as BeliefMem (same network, only the loss differs)
+    for m in ("GRU", "Transformer", "Mamba", "GRU-MDN", "GRU-D", "RKN"):
+        zoo[m + "-beta"] = lambda make=zoo[m]: _with(make(), beta_nll=0.5)
     return zoo[name]()
