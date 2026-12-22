@@ -1,15 +1,10 @@
 # BeliefMem_AD · Bộ nhớ niềm tin cho vật bị che trong xe tự hành
 
-**Tác giả và người đóng góp duy nhất: [linhxm](https://github.com/linhxm).**
-
 Dự án nghiên cứu cách xe tự hành "nhớ" người và xe đang bị che khuất. Dữ liệu là nuScenes với detection thật của CenterPoint. Dự án gồm:
 
 - một bộ lọc niềm tin có cấu trúc (BeliefMem);
 - phiên bản quét song song của bộ lọc đó;
 - một chuỗi phép đo "khoảng cải thiện còn lại", cho biết giới hạn của bài toán nằm ở thông tin chứ không ở kiến trúc.
-
-Bản thảo paper (chuẩn IEEE) nằm ở [`paper/`](paper/).
-
 ## Đóng góp
 
 1. **BeliefMem (v005–v006).**
