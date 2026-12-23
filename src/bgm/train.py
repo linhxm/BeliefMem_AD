@@ -36,7 +36,7 @@ def make_batch(L, idx=None):
         X=tt(g(L["X"]).astype(np.float32) * mask[..., None]), anchor=tt(g(L["anchor"])), self=tt(g(L["self_slot"]), torch.long),
         rad=tt(L["rad"][idx]), cls=tt(L["cls"][idx], torch.long), rng=tt(g(L["rng"])), tau=tt(tau),
         pts=tt(g(L["pts"])), ego=tt(L["ego"]), occ=tt(L["occ"]), ov=tt(L["occ_valid"], torch.bool),
-        zrad=tt(g(L["zrad"])))
+        zrad=tt(g(L["zrad"])), cand=tt(g(L["cand"]) * mask[..., None]))
 
 
 def gauss_nll(mu, cov, y):

@@ -32,6 +32,10 @@ features read elementwise from the filter output and the inputs (X, tau, regime 
 last layer zero-initialised so training starts from the Bayesian posterior; still parallel in time.
 r_age=True: the measurement noise also reads the track's detection count (X[..., 12] = log1p(n_det) / 5): CenterPoint's
 velocity on a track's first detection is 2-3x less accurate (mean error 0.68 vs 0.20-0.30 m/s later, v007 Bước 15).
+along_across=True (v009): the process noise of C and K has separate levels along and across the regime's velocity.
+neg_info=True (v009): a miss is evidence on where the object is. P_D is evaluated at the sigma points of every regime;
+the regime weights are multiplied by P(miss | regime) and the C and K Gaussians are re-weighted by 1 - P_D (moment
+matching, as BeliefFilter's neg_mode='full'); S keeps its Gaussian (v004 F3: the shift hurts standing objects).
 r_floor: lower clamp of the output probability (1e-4 by default; ties at the floor lose ranking information).
 Interface as models.BeliefFilter: forward(B) -> dict(mu, cov, r, mix_pi, mix_mu, mix_cov).
 """
@@ -64,7 +68,8 @@ class BeliefMem(nn.Module):
     exist_mode = "bernoulli"
     def __init__(self, hid=32, static_mode=True, ctx_pi=True, partial=True, calib=True, maneuver_mode=True, learned=True,
                  ctx="gru", vis_src="belief", F=14, kernel=5, mix=True, q_src="belief", ps_regime=False,
-                 detectability=False, roi_out=False, ex_head=False, r_age=False, r_floor=1e-4):
+                 detectability=False, roi_out=False, ex_head=False, r_age=False, r_floor=1e-4,
+                 along_across=False, neg_info=False):
         super().__init__()
         self.ctx, self.vis_src = ctx, vis_src
         self.mix, self.q_src, self.ps_regime, self.detect = mix, q_src, ps_regime, detectability
@@ -74,7 +79,10 @@ class BeliefMem(nn.Module):
             assert roi_out and ctx == "conv"
             self.f_ex = mlp(F + 1 + 1 + 1 + 3 + 1 + 1 + hid, 32, 1, bias_init=0.0)
         self.joint = ps_regime or detectability                                   # existence x regime (x detectability)
+        self.lx, self.neg = along_across, neg_info
+        assert not neg_info or (learned and vis_src == "belief" and not self.joint)
         C = 3
+        nq = 5 if along_across else 3                                             # S, C, K (+ C, K across the heading)
         if not learned:
             ctx_pi, partial, calib = False, False, False
         self.hid, self.static_mode, self.ctx_pi, self.partial, self.calib = hid, static_mode, ctx_pi, partial, calib
@@ -92,8 +100,8 @@ class BeliefMem(nn.Module):
             self.f_pi = mlp(hid + 3 + 1 + 3, 32, 9, bias_init=0.0)
         self.f_pi0 = mlp(1 + 1 + 3 + 1, 16, 3, bias_init=0.0)
         # process noise (raw, before the capped sigmoid) + context residuals
-        self.q_c = nn.Parameter(torch.zeros(C, 3))
-        self.f_q = mlp(hid + 3 + 1, 32, 3, bias_init=0.0)
+        self.q_c = nn.Parameter(torch.zeros(C, nq))
+        self.f_q = mlp(hid + 3 + 1, 32, nq, bias_init=0.0)
         # measurement noise (std of position, velocity) and the standing regime's velocity spread
         self.rp_c = nn.Parameter(torch.full((C,), _isp(0.3))); self.rv_c = nn.Parameter(torch.full((C,), _isp(0.8)))
         self.f_r = mlp(3 + 1 + 3 + (2 if partial else 0) + (1 if r_age else 0), 32, 2, bias_init=0.0)
@@ -197,10 +205,17 @@ class BeliefMem(nn.Module):
             Fm = I4.expand(N, 4, 4).clone(); Fm[:, 0, 2] = dt; Fm[:, 1, 3] = dt
             G = torch.zeros(N, 4, 2); G[:, 0, 0] = G[:, 1, 1] = 0.5 * dt ** 2; G[:, 2, 0] = G[:, 3, 1] = dt
             GGt = G @ G.transpose(-1, -2)
+            QC, QK = sC[:, None, None] ** 2 * GGt, sK[:, None, None] ** 2 * GGt
+            if self.lx:                                                           # across^2 I + (along^2 - across^2) u u^T
+                def split(s_al, cap, raw, v):
+                    s2 = (cap.to(q)[c] * torch.sigmoid(raw) + 0.02)[:, None, None] ** 2
+                    u = v / torch.sqrt((v * v).sum(-1, keepdim=True) + 0.25)      # -> 0 (isotropic) when nearly standing
+                    return G @ (s2 * torch.eye(2) + (s_al[:, None, None] ** 2 - s2) * u[:, :, None] * u[:, None]) @ G.transpose(-1, -2)
+                QC, QK = split(sC, CAP_C, q[:, 3], mu0[:, 1, 2:]), split(sK, CAP_K, q[:, 4], mu0[:, 2, 2:])
             muS = mu0[:, 0]
             PS = P0[:, 0].clone(); PS[:, 0, 0] = PS[:, 0, 0] + sS ** 2 * dt; PS[:, 1, 1] = PS[:, 1, 1] + sS ** 2 * dt
-            muC = (Fm @ mu0[:, 1, :, None])[..., 0]; PC = Fm @ P0[:, 1] @ Fm.transpose(-1, -2) + sC[:, None, None] ** 2 * GGt
-            muK = (Fm @ mu0[:, 2, :, None])[..., 0]; PK = Fm @ P0[:, 2] @ Fm.transpose(-1, -2) + sK[:, None, None] ** 2 * GGt
+            muC = (Fm @ mu0[:, 1, :, None])[..., 0]; PC = Fm @ P0[:, 1] @ Fm.transpose(-1, -2) + QC
+            muK = (Fm @ mu0[:, 2, :, None])[..., 0]; PK = Fm @ P0[:, 2] @ Fm.transpose(-1, -2) + QK
             mu = torch.stack([muS, muC, muK], 1)
             P = torch.stack([PS, PC, PK], 1); P = 0.5 * (P + P.transpose(-1, -2))
             pi = cj
@@ -238,10 +253,37 @@ class BeliefMem(nn.Module):
             r_pred = r if first else torch.sigmoid(self.ps_c[c]) * r
             pd_s = torch.sigmoid(self.pd_c[c])[:, None].expand(-1, 5)
         pd_bar = (pd_s * wsp).sum(-1).clamp(0.0, 0.999)
+        A = dict(vis_m=vis_m, r_pred=r_pred, pd_bar=pd_bar)
+        if self.neg:                                                              # P_D at the sigma points of each regime
+            with torch.no_grad():
+                pts, _ = sigma_points(mu[..., :2].flatten(0, 1) + o["origin"].repeat_interleave(3, 0), P[..., :2, :2].flatten(0, 1))
+                vis_g = visibility_b(pts.view(N, 15, 2), o["rad"], o["ego"], o["occ"], o["ov"], o["self"])
+                A["off"] = pts.view(N, 3, 5, 2) - (mu[..., :2] + o["origin"][:, None])[:, :, None]
+            pd_g = torch.sigmoid(self.f_pd(torch.cat([vis_g, h[:, None].expand(-1, 15, -1), oh[:, None].expand(-1, 15, -1)], -1))[..., 0]
+                                 + self.pd_c[c][:, None]).view(N, 3, 5)
+            A["w_miss"] = wsp * (1 - pd_g).clamp_min(1e-3)                        # [N,3,5], sums to P(miss | regime)
+            A["pd_bar"] = 1 - (pi * A["w_miss"].sum(-1)).sum(-1)
         S = dict(S, mu=mu, P=P, pi=pi, tau=tau)
         if self.joint:
             S["q"] = qj
-        return S, dict(vis_m=vis_m, r_pred=r_pred, pd_bar=pd_bar)
+        return S, A
+
+    @staticmethod
+    def _miss(mu, P, pi, A):
+        """Bayes update of the regime mixture on a miss: weights x P(miss | regime); C and K moment-matched to their
+        sigma points re-weighted by 1 - P_D."""
+        lm = A["w_miss"].sum(-1)                                                  # [N,3]
+        pi = pi * lm; pi = pi / pi.sum(-1, keepdim=True)
+        ww = (A["w_miss"] / lm[..., None])[:, 1:]; off = A["off"][:, 1:]
+        dm = (ww[..., None] * off).sum(2)
+        d = off - dm[:, :, None]
+        C2 = (ww[..., None, None] * d[..., :, None] * d[..., None, :]).sum(2)
+        L1 = torch.linalg.cholesky(P[:, 1:, :2, :2] + EPS * torch.eye(2))
+        L2 = torch.linalg.cholesky(C2 + EPS * torch.eye(2))
+        T = torch.eye(4).repeat(len(mu), 2, 1, 1); T[..., :2, :2] = L2 @ torch.linalg.inv(L1)
+        mu = torch.cat([mu[:, :1], mu[:, 1:] + Fn.pad(dm, (0, 2))], 1)
+        P = torch.cat([P[:, :1], T @ P[:, 1:] @ T.transpose(-1, -2)], 1)
+        return mu, P, pi
 
     def update(self, S, A, o, first=False):
         mu, P, pi, h, tau, oh, cls = S["mu"], S["P"], S["pi"], S["h"], S["tau"], S["oh"], S["cls"]
@@ -283,6 +325,8 @@ class BeliefMem(nn.Module):
         if first:
             pi_u = pi                                                             # the prior already saw this detection
             mu_u, P_u = mu, P
+        if self.neg and not first:
+            mu, P, pi = self._miss(mu, P, pi, A)
         mu = torch.where(d[:, None, None], mu_u, mu)
         P = torch.where(d[:, None, None, None], P_u, P); P = 0.5 * (P + P.transpose(-1, -2))
         pi = torch.where(d[:, None], pi_u, pi)

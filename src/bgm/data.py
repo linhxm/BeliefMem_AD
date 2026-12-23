@@ -51,6 +51,29 @@ def cv_features(L):
     return L
 
 
+def add_candidates(L, gate=4.0):
+    """v009: the ignored detections. cand [N, T, 8]; on every window frame without a matched detection, the nearest
+    detection within `gate` m of the CV anchor, of the same class group and matched to no track, as
+    (present, dx / 5, dy / 5, score): slots 0-3 = other fine class (car / truck ...), 4-7 = same fine class.
+    A same-class detection within 2 m of the object would have been matched (nusc.MATCH), so slots 4-7 carry label
+    information (the object is NOT there); slots 0-3 do not."""
+    N, T = L["det"].shape
+    C = np.zeros((N, T, 8), np.float32)
+    for f, D in enumerate(L["dets"]):
+        n, j = np.where(L["valid"][:, f] & ~L["det"][:, f])[0], np.where(D["gt"] < 0)[0]
+        if len(n) == 0 or len(j) == 0:
+            continue
+        off = D["z"][j][None] - L["anchor"][n, f][:, None]
+        dist = np.linalg.norm(off, axis=-1)
+        dist[(L["cls"][n][:, None] != D["cls"][j][None]) | (dist > gate)] = np.inf
+        same = L["fcls"][n][:, None] == D["fcls"][j][None]
+        for s, m in enumerate((~same, same)):
+            d = np.where(m, dist, np.inf); b = d.argmin(1); ok = np.isfinite(d.min(1))
+            C[n[ok], f, 4 * s:4 * s + 4] = np.c_[np.ones(ok.sum()), off[ok, b[ok]] / 5.0, D["score"][j][b[ok]]]
+    L["cand"] = C
+    return L
+
+
 def slim(L, max_occ=64, radius=60.0):
     """Keep at most `max_occ` occluders per frame, nearest to ego within `radius`.
     Objects farther than the ROI (50 m) + margin cannot occlude anything inside the ROI,

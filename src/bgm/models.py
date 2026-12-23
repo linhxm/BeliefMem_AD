@@ -92,7 +92,7 @@ def sigma_points(m, C, kappa=1.0):
 
 def _rot(u):
     """u [N,2] unit heading -> R [N,2,2] with columns (u, u_perp)"""
-    return torch.stack([torch.stack([u[:, 0], -u[:, 1]], -1), torch.stack([u[:, 1], u[:, 0]], -1)], -2).transpose(-1, -2)
+    return torch.stack([torch.stack([u[:, 0], -u[:, 1]], -1), torch.stack([u[:, 1], u[:, 0]], -1)], -2)
 
 
 def mlp(i, h, o, bias_init=None):
@@ -396,6 +396,16 @@ class GRUModel(nn.Module):
         return self.head(self.rnn(Fn.silu(self.inp(B["X"])))[0], B)
 
 
+class GRUCandModel(GRUModel):
+    """v009: the GRU baseline that also reads the first n slots of B["cand"] (data.add_candidates)."""
+
+    def __init__(self, F=14, d=64, n=4):
+        super().__init__(F + n, d); self.n = n
+
+    def forward(self, B):
+        return super().forward({**B, "X": torch.cat([B["X"], B["cand"][..., :self.n]], -1)})
+
+
 class TransformerModel(nn.Module):
     def __init__(self, F=14, d=64, layers=2, heads=4, kmax=512):
         super().__init__()
@@ -591,6 +601,8 @@ def build(name, F=14):
         "IMM-Bern":    lambda: _with(_beliefmem(learned=False), beta_nll=0.5),
         # deep sequence models
         "GRU":         lambda: GRUModel(F=F),
+        "GRU-cand":    lambda: GRUCandModel(F=F),         # v009: + ignored detections of another fine class
+        "GRU-candall": lambda: GRUCandModel(F=F, n=8),    # v009: + same fine class too (label leak, upper bound only)
         "Transformer": lambda: TransformerModel(F=F),
         "Mamba":       lambda: MambaModel(F=F),
         "GRU-MDN":     lambda: GRUMDNModel(F=F),
@@ -601,6 +613,9 @@ def build(name, F=14):
         "BGM-robust-beta": lambda: _with(BeliefFilter(motion_ctx=False, meas="mix", q_cap=True), beta_nll=0.5),
         # proposed (BeliefMem) and ablations; beta-NLL 0.5
         "BeliefMem":      lambda: _with(_beliefmem(), beta_nll=0.5),
+        # v009: process noise split along / across the heading; negative information per regime
+        "BeliefMem-LX":     lambda: _with(_beliefmem(along_across=True), beta_nll=0.5),
+        "BeliefMem-neg":    lambda: _with(_beliefmem(neg_info=True), beta_nll=0.5),
         "BeliefMem-noS":    lambda: _with(_beliefmem(static_mode=False), beta_nll=0.5),
         "BeliefMem-C":      lambda: _with(_beliefmem(static_mode=False, maneuver_mode=False), beta_nll=0.5),
         "BeliefMem-fixPi":  lambda: _with(_beliefmem(ctx_pi=False), beta_nll=0.5),
@@ -627,6 +642,6 @@ def build(name, F=14):
         "BGM-robust-beta-noNeg": lambda: _with(BeliefFilter(motion_ctx=False, meas="mix", q_cap=True, neg_info=False), beta_nll=0.5),
     }
     # deep baselines trained with the same beta-NLL weight as BeliefMem (same network, only the loss differs)
-    for m in ("GRU", "Transformer", "Mamba", "GRU-MDN", "GRU-D", "RKN"):
+    for m in ("GRU", "GRU-cand", "GRU-candall", "Transformer", "Mamba", "GRU-MDN", "GRU-D", "RKN"):
         zoo[m + "-beta"] = lambda make=zoo[m]: _with(make(), beta_nll=0.5)
     return zoo[name]()

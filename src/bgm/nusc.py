@@ -14,7 +14,7 @@ import numpy as np
 import torch
 from scipy.optimize import linear_sum_assignment
 
-from .data import cv_features, slim
+from .data import add_candidates, cv_features, slim
 from .geometry import ROI
 
 PREP = os.path.join(os.path.dirname(__file__), "..", "..", "data", "nuscenes", "prepared")
@@ -120,9 +120,18 @@ def scene_city():
             for s in json.load(open(os.path.join(tab, "scene.json")))}
 
 
-def build_nusc(split, max_logs=None, skip=0, cache_dir=None, city=None):
+def use_det_radius(L):
+    """v009: object radius from the box of the track's first detection (available online) instead of the median of its
+    GT boxes, and the visibility features recomputed with it."""
+    L["rad"] = L["zrad"][np.arange(len(L["start"])), L["start"]]
+    return cv_features(L)
+
+
+def build_nusc(split, max_logs=None, skip=0, cache_dir=None, city=None, det_rad=False):
     """split: 'train' or 'val' scenes of nuScenes (CenterPoint detections of that split).
     city (v005 G1): keep only the scenes of 'boston' or 'singapore' before skip / max_logs."""
+    if det_rad:
+        return _det_rad_logs(split, max_logs, skip, cache_dir, city)
     cache = None
     if cache_dir:
         n = f"{skip}+{max_logs}" if skip else f"{max_logs}"
@@ -130,7 +139,7 @@ def build_nusc(split, max_logs=None, skip=0, cache_dir=None, city=None):
         if os.path.exists(cache):
             logs = torch.load(cache, weights_only=False)
             if all("zrad" in L for L in logs):
-                return [slim(L) for L in logs]
+                return [add_candidates(slim(L)) for L in logs]
             print(f"  cache {cache} predates v005 fields (zrad): rebuilding", flush=True)
     meta, gt = _load()
     det = dict(np.load(os.path.join(PREP, f"det_{split}.npz")))
@@ -151,7 +160,12 @@ def build_nusc(split, max_logs=None, skip=0, cache_dir=None, city=None):
             print(f"  nusc {split}: {i + 1}/{len(scenes)} scenes", flush=True)
     if cache:
         os.makedirs(cache_dir, exist_ok=True); torch.save(logs, cache)
-    return [slim(L) for L in logs]
+    return [add_candidates(slim(L)) for L in logs]
+
+
+def _det_rad_logs(split, max_logs, skip, cache_dir, city):
+    """Slimmed first: an occluder dropped by slim cannot change the visibility."""
+    return [add_candidates(slim(use_det_radius(L))) for L in build_nusc(split, max_logs, skip, cache_dir, city)]
 
 
 def _rows_by_sample(s):

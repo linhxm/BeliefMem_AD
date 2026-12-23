@@ -39,6 +39,7 @@ def main():
     ap.add_argument("--train_frac", type=float, default=None,
                     help="train on a random fraction of the train scenes (data-efficiency study); the subset depends only on --subset_seed")
     ap.add_argument("--subset_seed", type=int, default=0)
+    ap.add_argument("--det_rad", action="store_true", help="object radius from the first detection, not from GT boxes (v009)")
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     out = os.path.join(ROOT, "runs", a.tag); os.makedirs(out, exist_ok=True)
@@ -50,7 +51,8 @@ def main():
 
     cache = os.path.join(ROOT, "data", "cache"); os.makedirs(cache, exist_ok=True)
     t0 = time.time()
-    split = lambda s, n, skip=0: build_nusc(s, n, skip=skip, cache_dir=cache, city=a.city if s == "train" else None)
+    split = lambda s, n, skip=0: build_nusc(s, n, skip=skip, cache_dir=cache, city=a.city if s == "train" else None,
+                                             det_rad=a.det_rad)
     assert not a.dev_first or a.dev_logs, "--dev_first needs --dev_logs"
     tr = split("train", a.train_logs, a.dev_logs if a.dev_first else 0)
     if a.train_frac:                    # scene order follows time and place: draw the subset at random
