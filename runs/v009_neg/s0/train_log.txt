@@ -1,0 +1,11 @@
+data: train 700 scenes / 33301 tracks, val 150 scenes / 6438 tracks (14s)
+    [BeliefMem-neg s0] epoch 1/8 loss 0.2537 (913s)
+    [BeliefMem-neg s0] epoch 2/8 loss 0.1818 (1811s)
+    [BeliefMem-neg s0] epoch 3/8 loss 0.1727 (2708s)
+    [BeliefMem-neg s0] epoch 4/8 loss 0.1586 (3605s)
+    [BeliefMem-neg s0] epoch 5/8 loss 0.1584 (4681s)
+    [BeliefMem-neg s0] epoch 6/8 loss 0.1516 (5616s)
+    [BeliefMem-neg s0] epoch 7/8 loss 0.1499 (6590s)
+    [BeliefMem-neg s0] epoch 8/8 loss 0.1478 (7661s)
+BeliefMem-neg s0: train 7666s, eval 95s | ADE_hid=0.912 hit2_hid=0.918 NLL_hid=1.472 cov90_hid=0.904 NLL_det=-0.575 AUROC=0.932 Brier=0.079 ECE=0.015 ghost@R90=0.179 FDR@0.5=0.276 recall@0.5=0.534 recall_near@0.5=0.506 ADE_long=1.318 hit2_long=0.868 NLL_long=1.992 cov90_long=0.939 AUROC_long=0.933 Brier_long=0.057 ECE_long=0.009 share_long_hid=0.426 ANEES_long=0.781 cov_err_long=0.039 n_mveh_long=298.000 ADE_mveh_long=4.583 hit2_mveh_long=0.352 NLL_mveh_long=5.293 cov90_mveh_long=0.819
+done

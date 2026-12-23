@@ -1,0 +1,16 @@
+data: train 700 scenes / 33301 tracks, val 150 scenes / 6438 tracks (20s)
+    [KF-Decay s1] epoch 1/4 loss 0.2304 (231s)
+    [KF-Decay s1] epoch 2/4 loss 0.1856 (477s)
+    [KF-Decay s1] epoch 3/4 loss 0.1817 (705s)
+    [KF-Decay s1] epoch 4/4 loss 0.1781 (934s)
+KF-Decay s1: train 939s, eval 25s | ADE_hid=1.344 hit2_hid=0.836 NLL_hid=3.079 cov90_hid=0.858 NLL_det=0.156 AUROC=0.773 Brier=0.120 ECE=0.033 ghost@R90=0.614 FDR@0.5=0.294 recall@0.5=0.043 recall_near@0.5=0.066 ADE_long=2.082 hit2_long=0.719 NLL_long=4.069 cov90_long=0.925 AUROC_long=0.666 Brier_long=0.083 ECE_long=0.018 share_long_hid=0.426 ANEES_long=0.717 cov_err_long=0.025 n_mveh_long=298.000 ADE_mveh_long=5.095 hit2_mveh_long=0.362 NLL_mveh_long=5.519 cov90_mveh_long=0.732
+    [BGM-robust-beta s1] epoch 1/8 loss 0.7734 (694s)
+    [BGM-robust-beta s1] epoch 2/8 loss 0.4766 (1392s)
+    [BGM-robust-beta s1] epoch 3/8 loss 0.4004 (2090s)
+    [BGM-robust-beta s1] epoch 4/8 loss 0.3853 (2797s)
+    [BGM-robust-beta s1] epoch 5/8 loss 0.3763 (3497s)
+    [BGM-robust-beta s1] epoch 6/8 loss 0.3781 (4185s)
+    [BGM-robust-beta s1] epoch 7/8 loss 0.3729 (4886s)
+    [BGM-robust-beta s1] epoch 8/8 loss 0.3716 (5594s)
+BGM-robust-beta s1: train 5594s, eval 56s | ADE_hid=1.218 hit2_hid=0.860 NLL_hid=2.515 cov90_hid=0.940 NLL_det=-0.288 AUROC=0.932 Brier=0.079 ECE=0.017 ghost@R90=0.182 FDR@0.5=0.280 recall@0.5=0.523 recall_near@0.5=0.486 ADE_long=1.912 hit2_long=0.743 NLL_long=3.566 cov90_long=0.971 AUROC_long=0.933 Brier_long=0.057 ECE_long=0.013 share_long_hid=0.426 ANEES_long=0.433 cov_err_long=0.071 n_mveh_long=298.000 ADE_mveh_long=4.050 hit2_mveh_long=0.399 NLL_mveh_long=5.600 cov90_mveh_long=0.872
+done
