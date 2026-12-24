@@ -80,6 +80,7 @@ class BeliefMem(nn.Module):
             self.f_ex = mlp(F + 1 + 1 + 1 + 3 + 1 + 1 + hid, 32, 1, bias_init=0.0)
         self.joint = ps_regime or detectability                                   # existence x regime (x detectability)
         self.lx, self.neg = along_across, neg_info
+        self.hold_miss = False                                                    # v010 A2, inference only: no regime transition on a miss
         assert not neg_info or (learned and vis_src == "belief" and not self.joint)
         C = 3
         nq = 5 if along_across else 3                                             # S, C, K (+ C, K across the heading)
@@ -192,6 +193,10 @@ class BeliefMem(nn.Module):
                 P0 = torch.einsum("nij,nikl->njkl", w, P) + torch.einsum("nij,nijk,nijl->njkl", w, d, d)
             else:                                                                 # bank of regime-wise filters
                 mu0, P0 = mu, P
+            if self.hold_miss:                                                    # transition matrix = identity on a miss
+                d = o["det"]
+                mu0 = torch.where(d[:, None, None], mu0, mu); P0 = torch.where(d[:, None, None, None], P0, P)
+                cj = torch.where(d[:, None], cj, pi)
             mu0 = mu0.clone(); P0 = P0.clone()
             mu0[:, 0, 2:] = 0.0                                                  # standing regime: no velocity
             P0[:, 0, 2:, :] = 0.0; P0[:, 0, :, 2:] = 0.0; P0[:, 0, 2, 2] = P0[:, 0, 3, 3] = 1e-4
